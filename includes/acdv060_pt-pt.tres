@@ -1,0 +1,42 @@
+0001#STR0001#ALL#Seleccione:
+0002#STR0002#ALL#Nota De Entrada
+0003#STR0003#ALL#Produo
+0004#STR0004#ALL#Envio para moradas
+0011#STR0011#ALL#Morada
+0012#STR0012#ALL#Se sair perder o que foi lido, confirmar sada?
+0013#STR0013#ALL#Ateno
+0014#STR0014#ALL#Nota no encontrada
+0015#STR0015#ALL#Aviso
+0016#STR0016#ALL#Documento no encontrado
+0017#STR0017#ALL#Etiqueta invlida.
+0018#STR0018#ALL#Artigo j foi lido.
+0019#STR0019#ALL#Artigo j foi endereado.
+0020#STR0020#ALL#Artigo no conferido
+0021#STR0021#ALL#No tem saldo a distribuir
+0022#STR0022#ALL#Morada no encontrada
+0023#STR0023#ALL#Endereo bloqueada
+0024#STR0024#ALL#Confirmar etiqueta de morada?
+0026#STR0026#ALL#Falha no processo de distribuio.
+0027#STR0027#ALL#Erro
+0031#STR0031#ALL#Ctrl+i Informao Ctrl+x Devoluo Ctrl+a Ajuda
+0032#STR0032#ALL#Ajuda
+0033#STR0033#ALL#Estorno Da Leitura
+0036#STR0036#ALL#Etiqueta no encontrada
+0037#STR0037#ALL#Confirmar O Devoluo Desta Etiqueta?
+0038#STR0038#ALL#Etiqueta invlida
+0040#STR0040#ALL#Sublote
+0041#STR0041#ALL#Lote invlido
+0043#STR0043#ALL#Envio C.q.
+0044#STR0044#ALL#Endereo invlido
+0045#STR0045#ALL#Informaes
+0046#STR0046#ALL#Devoluo
+0047#STR0047#ALL#Etiqueta Invlida, Artigo Pertence A Uma Palete
+0048#STR0048#ALL#Etiqueta invlida, armazm diferente!
+0049#STR0049#ALL#no encontrou o tm no SF5
+0050#STR0050#ALL#O local padro para o armazm de processo no est preenchido - MV_LOCPROC
+0051#STR0051#ALL#Semaforo fechado para o numseq
+0055#STR0055#ALL#Nmero de Srie j foi lido para esse artigo.
+0057#STR0057#ALL#Esse nmero de srie j foi lido para esse artigo.
+0058#STR0058#ALL#A factura: 
+0059#STR0059#ALL# ainda no foi conferida!
+0060#STR0060#ALL#A etiqueta est a ser utilizada por outro operador.

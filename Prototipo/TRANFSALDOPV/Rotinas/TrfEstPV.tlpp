@@ -1,0 +1,274 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "topconn.ch"
+
+using namespace custom.utilitarios
+using namespace custom.estoque
+using namespace custom.faturamento
+
+Static aDocsTrfPV := {} // Armazena {cPedido, cDocSD3} para complementar D3_ZZLOG no M460FIM
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TrfEstPV
+Realiza o controle de saldo híbrido no faturamento (MATA410 e MATA460).
+Consulta os itens liberados/bloqueados por estoque na SC9 cuja TES
+movimenta estoque (SF4), verifica BM_ZZPROD e BM_ZZLOCAL na SBM,
+transfere via MATA261 apenas a diferença faltante e libera o bloqueio
+de estoque na SC9 via FaturamentoExecAuto:LiberaEstSC9(). Bloqueia o
+faturamento caso o saldo da origem seja insuficiente.
+
+@type user function
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 2.5
+@param cPedido, character, Número do pedido (MATA410). Se vazio, usa cMarca (MATA460)
+@param cMarca, character, Marca de seleção da SC9 no MATA460 (ThisMark())
+@param lInverte, logical, Indica se a seleção está invertida no MATA460 (ThisInv())
+@return logical, .T. permite prosseguir com o faturamento / .F. bloqueia o processo
+@see U_M410PVNF, U_M460MARK, U_M460FIM, custom.estoque.EstoqueExecAuto, custom.faturamento.FaturamentoExecAuto
+/*/
+//-------------------------------------------------------------------
+User Function TrfEstPV(cPedido as character, cMarca as character, lInverte as logical) as logical
+	Local aArea      := lj7GetArea({"SC5", "SC6", "SC9", "SB1", "SBM", "SF4"}) as array
+	Local cAlias     := GetNextAlias() as character
+	Local aTransf    := {} as array
+	Local aProdSB2   := {} as array
+	Local aSaldoDes  := {} as array
+	Local aSaldoOri  := {} as array
+	Local aRetTransf := {} as array
+	Local jConsOri   := JsonObject():New() as json
+	Local oUtils     := ClassUtilitarios():New() as object
+	Local cProdOri   := "" as character
+	Local cLocOri    := "" as character
+	Local cProdDes   := "" as character
+	Local cLocDes    := "" as character
+	Local cPedItem   := "" as character
+	Local cChaveOri  := "" as character
+	Local cQuery     := "" as character
+	Local cLog       := "" as character
+	Local nQtdLib    := 0 as numeric
+	Local nSaldoDes  := 0 as numeric
+	Local nSaldoOri  := 0 as numeric
+	Local nQtdFalta  := 0 as numeric
+	Local nJaAlocOri := 0 as numeric
+	Local lRet       := .T. as logical
+
+	Default cPedido  := IIf(Empty(cMarca), SC5->C5_NUM, "")
+	Default cMarca   := ""
+	Default lInverte := .F.
+
+	cQuery := " SELECT SC9.C9_PEDIDO, SC9.C9_PRODUTO, SC9.C9_LOCAL, "
+	cQuery += "        SBM.BM_ZZPROD, SBM.BM_ZZLOCAL, "
+	cQuery += "        SUM(SC9.C9_QTDLIB) AS QTD_LIB "
+	cQuery += " FROM " + RetSqlName("SC9") + " SC9 "
+	cQuery += " INNER JOIN " + RetSqlName("SC6") + " SC6 "
+	cQuery += "    ON SC6.C6_FILIAL  = SC9.C9_FILIAL "
+	cQuery += "   AND SC6.C6_NUM     = SC9.C9_PEDIDO "
+	cQuery += "   AND SC6.C6_ITEM    = SC9.C9_ITEM "
+	cQuery += "   AND SC6.D_E_L_E_T_ = ' ' "
+	cQuery += " INNER JOIN " + RetSqlName("SF4") + " SF4 "
+	cQuery += "    ON SF4.F4_FILIAL  = '" + xFilial("SF4") + "' "
+	cQuery += "   AND SF4.F4_CODIGO  = SC6.C6_TES "
+	cQuery += "   AND SF4.F4_ESTOQUE = 'S' "
+	cQuery += "   AND SF4.D_E_L_E_T_ = ' ' "
+	cQuery += " INNER JOIN " + RetSqlName("SB1") + " SB1 "
+	cQuery += "    ON SB1.B1_FILIAL  = '" + xFilial("SB1") + "' "
+	cQuery += "   AND SB1.B1_COD     = SC9.C9_PRODUTO "
+	cQuery += "   AND SB1.D_E_L_E_T_ = ' ' "
+	cQuery += " INNER JOIN " + RetSqlName("SBM") + " SBM "
+	cQuery += "    ON SBM.BM_FILIAL  = '" + xFilial("SBM") + "' "
+	cQuery += "   AND SBM.BM_GRUPO   = SB1.B1_GRUPO "
+	cQuery += "   AND SBM.BM_ZZPROD <> ' ' "
+	cQuery += "   AND SBM.D_E_L_E_T_ = ' ' "
+	cQuery += " WHERE SC9.C9_FILIAL  = '" + xFilial("SC9") + "' "
+	cQuery += "   AND SC9.C9_NFISCAL = ' ' "
+	cQuery += "   AND SC9.C9_BLEST  IN (' ', '02', '03') "
+	cQuery += "   AND SC9.C9_BLCRED  = ' ' "
+	cQuery += "   AND SC9.C9_QTDLIB  > 0 "
+	cQuery += "   AND SC9.D_E_L_E_T_ = ' ' "
+
+	If !Empty(cPedido)
+		cQuery += "   AND SC9.C9_PEDIDO = '" + cPedido + "' "
+	ElseIf !Empty(cMarca)
+		If lInverte
+			cQuery += "   AND SC9.C9_OK <> '" + cMarca + "' "
+		Else
+			cQuery += "   AND SC9.C9_OK = '" + cMarca + "' "
+		EndIf
+	EndIf
+
+	cQuery += " GROUP BY SC9.C9_PEDIDO, SC9.C9_PRODUTO, SC9.C9_LOCAL, SBM.BM_ZZPROD, SBM.BM_ZZLOCAL "
+
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,, cQuery), cAlias, .F., .T.)
+
+	While !(cAlias)->(Eof()) .And. lRet
+		cPedItem := AllTrim((cAlias)->C9_PEDIDO)
+		cProdDes := AllTrim((cAlias)->C9_PRODUTO)
+		cLocDes  := AllTrim((cAlias)->C9_LOCAL)
+		cProdOri := AllTrim((cAlias)->BM_ZZPROD)
+		cLocOri  := AllTrim((cAlias)->BM_ZZLOCAL)
+		nQtdLib  := (cAlias)->QTD_LIB
+
+		If Empty(cLocOri)
+			cLocOri := cLocDes
+		EndIf
+
+		// Só transfere se origem e destino forem diferentes (produto ou armazém)
+		If !Empty(cProdOri) .And. (cProdOri <> cProdDes .Or. cLocOri <> cLocDes)
+			aSaldoDes := oUtils:GetSaldoSB2(cProdDes, cLocDes)
+			nSaldoDes := IIf(ValType(aSaldoDes) == "A" .And. Len(aSaldoDes) > 0, Max(0, aSaldoDes[1]), 0)
+			nQtdFalta := nQtdLib - nSaldoDes
+
+			If nQtdFalta > 0
+				cChaveOri  := cProdOri + "|" + cLocOri
+				nJaAlocOri := IIf(jConsOri:HasProperty(cChaveOri), jConsOri[cChaveOri], 0)
+				aSaldoOri  := oUtils:GetSaldoSB2(cProdOri, cLocOri)
+				nSaldoOri  := IIf(ValType(aSaldoOri) == "A" .And. Len(aSaldoOri) > 0, Max(0, aSaldoOri[1]), 0) - nJaAlocOri
+
+				If nSaldoOri < nQtdFalta
+					u_MyHelp( ;
+						"Saldo insuficiente no produto de origem para faturamento do PV " + cPedItem + ".", ;
+						"Produto Origem: " + cProdOri + " (Arm. " + cLocOri + ")" + CRLF + ;
+						"Saldo disponível origem: " + cValToChar(nSaldoOri) + CRLF + ;
+						"Quantidade necessária para transferência: " + cValToChar(nQtdFalta) + ;
+						" (Qtd. Liberada: " + cValToChar(nQtdLib) + " / Saldo Destino: " + cValToChar(nSaldoDes) + ")." ;
+					)
+					lRet := .F.
+					Exit
+				EndIf
+
+				jConsOri[cChaveOri] := nJaAlocOri + nQtdFalta
+				cLog := "Transferencia automatica PV: " + cPedItem + ;
+				        " realizada em " + DToC(Date()) + " as " + Left(Time(), 5) + ;
+				        ", usuario " + AllTrim(cUserName)
+
+				aAdd(aProdSB2, {cProdDes, cLocDes})
+				aAdd(aTransf, { ;
+					cProdOri, ;   // 1 - Produto Origem
+					cLocOri, ;    // 2 - Armazém Origem
+					cProdDes, ;   // 3 - Produto Destino
+					cLocDes, ;    // 4 - Armazém Destino
+					"", ;         // 5 - Endereço Origem
+					"", ;         // 6 - Endereço Destino
+					nQtdFalta, ;  // 7 - Quantidade Faltante
+					"", ;         // 8 - Lote
+					CToD(""), ;   // 9 - Data Validade
+					cLog ;        // 10 - Log (D3_ZZLOG)
+				})
+			EndIf
+		EndIf
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+
+	If lRet .And. Len(aTransf) > 0
+		If !IsBlind()
+			FwMsgRun(, {|| ;
+				aRetTransf := ExecTrfLib(aProdSB2, aTransf, cPedido, cMarca, lInverte) ;
+			}, "Transferência de Estoque", "Transferindo saldo e liberando pedido de venda...")
+		Else
+			aRetTransf := ExecTrfLib(aProdSB2, aTransf, cPedido, cMarca, lInverte)
+		EndIf
+
+		If ValType(aRetTransf) == "A" .And. Len(aRetTransf) >= 2 .And. !aRetTransf[1]
+			FwAlertError("Falha ao transferir estoque antes do faturamento:" + CRLF + aRetTransf[2], "Transferência de Estoque")
+			lRet := .F.
+		ElseIf ValType(aRetTransf) == "A" .And. Len(aRetTransf) >= 4 .And. !Empty(aRetTransf[4])
+			aAdd(aDocsTrfPV, {cPedItem, aRetTransf[4]})
+		EndIf
+	EndIf
+
+	FreeObj(oUtils)
+	FreeObj(jConsOri)
+	lj7RestArea(aArea)
+
+Return lRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} UpdTrfNF
+Complementa o campo D3_ZZLOG das transferências automáticas realizadas
+no faturamento com o número/série da NF gerada, data, hora e usuário.
+
+@type user function
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.0
+@param cDocNF, character, Número do Documento de Saída (F2_DOC)
+@param cSerieNF, character, Série do Documento de Saída (F2_SERIE)
+@return Nil
+@see U_M460FIM, U_TrfEstPV
+/*/
+//-------------------------------------------------------------------
+User Function UpdTrfNF(cDocNF as character, cSerieNF as character)
+	Local aAreaSD3 := SD3->(GetArea()) as array
+	Local nI       := 0 as numeric
+	Local cDocSD3  := "" as character
+	Local cLogNF   := "" as character
+
+	If Empty(aDocsTrfPV) .Or. SD3->(FieldPos("D3_ZZLOG")) == 0
+		Return
+	EndIf
+
+	SD3->(DbSetOrder(2)) // D3_FILIAL + D3_DOC + D3_COD
+	For nI := 1 To Len(aDocsTrfPV)
+		cDocSD3 := PadR(aDocsTrfPV[nI, 2], TamSX3("D3_DOC")[1])
+		cLogNF  := "Transferencia automatica PV: " + AllTrim(aDocsTrfPV[nI, 1]) + ;
+		           " / NF: " + AllTrim(cDocNF) + "/" + AllTrim(cSerieNF) + ;
+		           " realizada em " + DToC(Date()) + " as " + Left(Time(), 5) + ;
+		           ", usuario " + AllTrim(cUserName)
+
+		If SD3->(DbSeek(xFilial("SD3") + cDocSD3))
+			While !SD3->(Eof()) .And. SD3->D3_FILIAL == xFilial("SD3") .And. SD3->D3_DOC == cDocSD3
+				If RecLock("SD3", .F.)
+					SD3->D3_ZZLOG := cLogNF
+					SD3->(MsUnlock())
+				EndIf
+				SD3->(DbSkip())
+			EndDo
+		EndIf
+	Next nI
+
+	aDocsTrfPV := {}
+	RestArea(aAreaSD3)
+Return
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} ExecTrfLib
+Garante a existência da SB2, executa a transferência via MATA261 e
+libera o bloqueio de estoque na SC9 dentro do FwMsgRun.
+
+@type static function
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.3
+@param aProdSB2, array, Lista de produtos/armazéns para garantir SB2
+@param aTransf, array, Itens para transferência via MATA261
+@param cPedido, character, Número do pedido (MATA410)
+@param cMarca, character, Marca de seleção da SC9 (MATA460)
+@param lInverte, logical, Indica seleção invertida (MATA460)
+@return array, Retorno do método EstoqueExecAuto:TransferirMATA261()
+/*/
+//-------------------------------------------------------------------
+Static Function ExecTrfLib(aProdSB2 as array, aTransf as array, cPedido as character, cMarca as character, lInverte as logical) as array
+	Local aRetTransf := {} as array
+	Local oUtils     := ClassUtilitarios():New() as object
+	Local oEstAuto   := Nil as object
+	Local oFatAuto   := Nil as object
+
+	oUtils:AtualizaSB2(aProdSB2)
+	FreeObj(oUtils)
+
+	oEstAuto   := EstoqueExecAuto():New()
+	aRetTransf := oEstAuto:TransferirMATA261(aTransf)
+	FreeObj(oEstAuto)
+
+	If ValType(aRetTransf) == "A" .And. Len(aRetTransf) >= 1 .And. aRetTransf[1]
+		oFatAuto := FaturamentoExecAuto():New()
+		oFatAuto:LiberaEstSC9(cPedido, cMarca, lInverte)
+		FreeObj(oFatAuto)
+	EndIf
+
+Return aRetTransf

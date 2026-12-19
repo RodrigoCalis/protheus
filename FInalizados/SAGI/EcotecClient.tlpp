@@ -1,0 +1,183 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} EcotecClient
+Busca as medicoes de servico no WebService ECOTEC (POST integracao-medicao-nfs) e concentra a
+leitura do layout ECOTEC ({"PEDIDO":[{Z5_*..., "ITEM":[{Z6_*...}]}]}).
+O tipo de processamento de cada PEDIDO e definido por Z5_MODNF (cabecalho).
+URL, path e headers (x-access-login / x-access-token / x-access-senha) vem dos parametros
+MV_ZZECURL, MV_ZZECPTH, MV_ZZECLOG, MV_ZZECTOK e MV_ZZECSEN (SagiConfig, com valores default).
+Desabilitado se MV_ZZECURL existir com conteudo vazio.
+@type class
+/*/
+Class EcotecClient
+    Private Data cErro as Character
+
+    Public Method New() Constructor
+    Public Method Habilitado() as Logical
+    Public Method Buscar() as Array
+    Public Method GetErro() as Character
+    Public Method Converter(jResp as Json) as Array
+    Public Method Medicao(jPed as Json) as Character
+    Public Method Contrato(jPed as Json) as Character
+    Public Method ChaveDocto(jPed as Json) as Character
+    Public Method Aprovada(jPed as Json) as Logical
+    Public Method ModeloNF(jPed as Json) as Character
+    Public Method Entidade(jPed as Json) as Character
+EndClass
+
+Method New() Class EcotecClient
+    ::cErro := ""
+Return Self
+
+Method GetErro() as Character Class EcotecClient
+Return ::cErro
+
+Method Habilitado() as Logical Class EcotecClient
+    Local oSagiConfig := SagiConfig():New() as Object
+Return !Empty(oSagiConfig:EcotecUrl())
+
+/*/{Protheus.doc} Buscar
+POST no ECOTEC (sem corpo). Retorna array de JsonObject, um por PEDIDO (layout ECOTEC);
+vazio em erro (ver GetErro).
+/*/
+Method Buscar() as Array Class EcotecClient
+    Local oCfg    := SagiConfig():New() as Object
+    Local jResp   := JsonObject():New() as Json
+    Local aHeader := {} as Array
+    Local cBody   := "" as Character
+    Local oRest   as Object
+    Local xRet    as Variant
+    Local cTmp    as Variant
+    Local xRes    as Variant
+
+    ::cErro := ""
+    If !::Habilitado()
+        Return {}
+    EndIf
+
+    oRest := FWRest():New(oCfg:EcotecUrl())
+    oRest:SetPath(oCfg:EcotecPath())
+    // ECOTEC lento nao pode segurar o lock do Job
+    oRest:SetTimeOut(30)
+
+    aAdd(aHeader, "Accept: application/json")
+    If !Empty(oCfg:EcotecLogin())
+        aAdd(aHeader, "x-access-login: " + oCfg:EcotecLogin())
+    EndIf
+    If !Empty(oCfg:EcotecToken())
+        aAdd(aHeader, "x-access-token: " + oCfg:EcotecToken())
+    EndIf
+    If !Empty(oCfg:EcotecSenha())
+        aAdd(aHeader, "x-access-senha: " + oCfg:EcotecSenha())
+    EndIf
+
+    // A API nao recebe corpo: POST vazio, como no cURL de referencia
+    oRest:SetPostParams("")
+	oRest:Post(aHeader) // RETORNOU FALSE MESMO COM SUCESSO - ALTERADO VERIFICAÇÃO DE SUCESSO PARA HTTP STATUS
+    If oRest:GetHTTPCode() <> "202" //!oRest:Post(aHeader)
+        ::cErro := "Falha no POST ECOTEC: HTTP " + cValToChar(oRest:GetHTTPCode()) + " " + cValToChar(oRest:GetLastError()) + " " + Left(cValToChar(oRest:GetResult()), 200)
+        Return {}
+    EndIf
+
+    // Mesmo tratamento do SagiRest: decodifica o corpo UTF-8 uma unica vez, com fallback
+    // para o texto original, para que os acentos cheguem consistentes ao ZZ0_JSON
+    xRes  := oRest:GetResult()
+    cBody := IIf(ValType(xRes) == "C", xRes, "")
+    If Empty(cBody)
+        ::cErro := "Resposta ECOTEC vazia"
+        Return {}
+    EndIf
+    cTmp  := DecodeUTF8(cBody)
+    If ValType(cTmp) == "C" .And. !Empty(cTmp)
+        cBody := cTmp
+    EndIf
+
+    xRet := jResp:FromJson(cBody)
+    If ValType(xRet) == "C"
+        ::cErro := "Resposta ECOTEC invalida: " + xRet
+        Return {}
+    EndIf
+Return ::Converter(jResp)
+
+/*/{Protheus.doc} Converter
+Extrai a lista "PEDIDO" da resposta ECOTEC. Itens que nao sejam objeto JSON sao descartados.
+/*/
+Method Converter(jResp as Json) as Array Class EcotecClient
+    Local aPeds := {} as Array
+    Local nI    := 0 as Numeric
+
+    If ValType(jResp["PEDIDO"]) == "A"
+        For nI := 1 To Len(jResp["PEDIDO"])
+            If ValType(jResp["PEDIDO"][nI]) == "J"
+                aAdd(aPeds, jResp["PEDIDO"][nI])
+            EndIf
+        Next nI
+    EndIf
+Return aPeds
+
+/*/{Protheus.doc} Medicao
+Numero da medicao ECOTEC (Z5_MEDICAO).
+/*/
+Method Medicao(jPed as Json) as Character Class EcotecClient
+Return U_JsonStr(jPed, "Z5_MEDICAO")
+
+/*/{Protheus.doc} Contrato
+Contrato da medicao: Z6_CONTRATO do primeiro item que o informar ("" se nenhum).
+Pode ser uma lista de contratos em texto (ex.: "7781, 8377"), mantida como recebida.
+/*/
+Method Contrato(jPed as Json) as Character Class EcotecClient
+    Local aItens := jPed["ITEM"] as Variant
+    Local cCont  := "" as Character
+    Local nI     := 0 as Numeric
+
+    If ValType(aItens) == "A"
+        For nI := 1 To Len(aItens)
+            If ValType(aItens[nI]) == "J"
+                cCont := U_JsonStr(aItens[nI], "Z6_CONTRATO")
+                If !Empty(cCont)
+                    Exit
+                EndIf
+            EndIf
+        Next nI
+    EndIf
+Return cCont
+
+/*/{Protheus.doc} ChaveDocto
+Chave de negocio gravada em ZZ0_DOCTO (20 posicoes): contrato/medicao. Se nao couber, corta o
+contrato e nunca a medicao: cortar a medicao faria medicoes diferentes terem a mesma chave e a
+importacao as descartaria como ja importadas.
+/*/
+Method ChaveDocto(jPed as Json) as Character Class EcotecClient
+    Local cMed := ::Medicao(jPed) as Character
+Return Left(Left(::Contrato(jPed), Max(19 - Len(cMed), 0)) + "/" + cMed, 20)
+
+/*/{Protheus.doc} Aprovada
+Medicao aprovada no ECOTEC (Z5_APROVADA). Aceita logico, numero 1 ou texto S/SIM/T/TRUE/1.
+/*/
+Method Aprovada(jPed as Json) as Logical Class EcotecClient
+    Local xVal := jPed["Z5_APROVADA"] as Variant
+
+    If ValType(xVal) == "L"
+        Return xVal
+    ElseIf ValType(xVal) == "N"
+        Return xVal == 1
+    ElseIf ValType(xVal) == "C" .And. !Empty(xVal)
+        Return ("|" + Upper(AllTrim(xVal)) + "|") $ "|S|SIM|T|TRUE|1|"
+    EndIf
+Return .F.
+
+/*/{Protheus.doc} ModeloNF
+Modelo da NF do PEDIDO (Z5_MODNF, cabecalho), em maiusculas: define o tipo de processamento.
+/*/
+Method ModeloNF(jPed as Json) as Character Class EcotecClient
+Return Upper(U_JsonStr(jPed, "Z5_MODNF"))
+
+/*/{Protheus.doc} Entidade
+Entidade gravada em ZZ0_ENTIDA conforme Z5_MODNF: NFS = SC5. Tipo ainda sem processamento
+implementado fica em branco (ao implementar um novo tipo, informar aqui a sua entidade).
+/*/
+Method Entidade(jPed as Json) as Character Class EcotecClient
+Return IIf(::ModeloNF(jPed) == "NFS", "SC5", "")

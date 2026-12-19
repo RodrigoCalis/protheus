@@ -1,0 +1,354 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} LerPayload
+Converte o JSON recebido e valida a estrutura minima (cabecalho + itens).
+@type function
+@param cJson, character, texto JSON
+@param cErro, character, (referencia) mensagem de erro
+@return json, payload ou Nil quando invalido
+/*/
+User Function LerPayload(cJson as Character, cErro as Character)
+	Local jPay := JsonObject():New() as Json
+	Local xRet as Variant
+	Local nI   as Numeric
+
+	cErro := ""
+	If Empty(cJson)
+		cErro := "Payload vazio"
+		Return Nil
+	EndIf
+
+	xRet := jPay:FromJson(cJson)
+	If ValType(xRet) == "C"
+		cErro := "JSON invalido: " + xRet
+		Return Nil
+	EndIf
+
+	If ValType(jPay["cabecalho"]) <> "J"
+		cErro := "Estrutura invalida: no 'cabecalho' ausente"
+		Return Nil
+	EndIf
+
+	If ValType(jPay["itens"]) <> "A" .Or. Len(jPay["itens"]) == 0
+		cErro := "Estrutura invalida: no 'itens' ausente ou vazio"
+		Return Nil
+	EndIf
+
+	For nI := 1 To Len(jPay["itens"])
+		If ValType(jPay["itens"][nI]) <> "J"
+			cErro := "Estrutura invalida: item " + cValToChar(nI) + " de 'itens' nao e objeto"
+			Return Nil
+		EndIf
+	Next nI
+Return jPay
+
+/*/{Protheus.doc} JsonStr
+Le uma chave do JSON como texto (AllTrim). Numeros sao convertidos; ausente = "".
+/*/
+User Function JsonStr(jObj as Json, cChave as Character) as Character
+	Local xVal := jObj[cChave] as Variant
+
+	If ValType(xVal) == "C"
+		Return AllTrim(xVal)
+	ElseIf ValType(xVal) == "N"
+		Return cValToChar(xVal)
+	EndIf
+Return ""
+
+/*/{Protheus.doc} JsonNum
+Le uma chave do JSON como numero. Texto aceita virgula decimal; ausente = 0.
+/*/
+User Function JsonNum(jObj as Json, cChave as Character) as Numeric
+	Local xVal := jObj[cChave] as Variant
+
+	If ValType(xVal) == "N"
+		Return xVal
+	ElseIf ValType(xVal) == "C"
+		Return Val(StrTran(AllTrim(xVal), ",", "."))
+	EndIf
+Return 0
+
+/*/{Protheus.doc} CamposSagiItem
+Adiciona na linha do item do ExecAuto (SC6/SC7) os campos SAGI opcionais, somente quando
+informados no JSON: TIPO_PRO -> ?_ZTPPROD, CODSAGI -> ?_ZCODSAG, PRODSAGI -> ?_ZPDSAGI,
+Z6_CODSERV -> ?_ZCODSER.
+Le a chave no item; se ausente, no cabecalho. Valor maior que o campo e erro (nao trunca).
+@param jItem, json, item do payload
+@param jCab, json, cabecalho do payload
+@param cPrefixo, character, prefixo dos campos do item ("C6" ou "C7")
+@param aLinha, array, linha do item no formato ExecAuto (atualizada por referencia)
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .T. se os campos informados couberam nos campos do dicionario
+/*/
+User Function CamposSagiItem(jItem as Json, jCab as Json, cPrefixo as Character, aLinha as Array, cErro as Character) as Logical
+	Local aMapa  := {{"TIPO_PRO", "_ZTPPROD"}, {"CODSAGI", "_ZCODSAG"}, {"PRODSAGI", "_ZPDSAGI"}, {"Z6_CODSERV", "_ZCODSER"}} as Array
+	Local cCampo := "" as Character
+	Local cValor := "" as Character
+	Local nTam   := 0 as Numeric
+	Local nI     := 0 as Numeric
+
+	For nI := 1 To Len(aMapa)
+		cValor := U_JsonStr(jItem, aMapa[nI][1])
+		If Empty(cValor) .And. ValType(jCab) == "J"
+			cValor := U_JsonStr(jCab, aMapa[nI][1])
+		EndIf
+		If Empty(cValor)
+			Loop
+		EndIf
+
+		cCampo := cPrefixo + aMapa[nI][2]
+		nTam   := TamSX3(cCampo)[1]
+		If Len(cValor) > nTam
+			cErro := aMapa[nI][1] + " '" + cValor + "' excede o tamanho do campo " + cCampo + ;
+				" (" + cValToChar(nTam) + ")"
+			Return .F.
+		EndIf
+		aAdd(aLinha, {cCampo, PadR(cValor, nTam), Nil})
+	Next nI
+Return .T.
+
+/*/{Protheus.doc} ProdutoItem
+Resolve o codigo do produto (B1_COD) do item do payload. Com a tag "produtoPai" preenchida,
+busca no SB1 por B1_ZZCODSG = produtoPai e nao encontrar e erro (o registro da ZZ0 fica com
+erro e conta tentativa); com "produtoPai" vazio, usa a tag "produto" como B1_COD.
+@param jItem, json, item do payload
+@param cCampo, character, campo de produto do ExecAuto ("C6_PRODUTO" ou "C7_PRODUTO")
+@param cProd, character, (referencia) codigo do produto resolvido
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .F. quando o produtoPai informado nao esta cadastrado no SB1
+/*/
+User Function ProdutoItem(jItem as Json, cCampo as Character, cProd as Character, cErro as Character) as Logical
+	Local cPai   := U_JsonStr(jItem, "produtoPai") as Character
+	Local nTamSg := TamSX3("B1_ZZCODSG")[1] as Numeric
+	Local cQuery := "" as Character
+	Local cAlias := "" as Character
+	Local oStmt  as Object
+
+	// o SAGI pode enviar a tag em minusculas (produtopai)
+	If Empty(cPai)
+		cPai := U_JsonStr(jItem, "produtopai")
+	EndIf
+
+	If Empty(cPai)
+		cProd := PadR(U_JsonStr(jItem, "produto"), TamSX3(cCampo)[1])
+		Return .T.
+	EndIf
+
+	cProd := ""
+	If Len(cPai) <= nTamSg
+		// Valor vem do JSON externo: sempre via bind (FWExecStatement)
+		cQuery := "SELECT B1_COD FROM " + RetSqlName("SB1") + ;
+			" WHERE B1_FILIAL = ? AND B1_ZZCODSG = ? AND D_E_L_E_T_ = ' ' ORDER BY B1_COD"
+
+		oStmt := FWExecStatement():New(cQuery)
+		oStmt:SetString(1, xFilial("SB1"))
+		oStmt:SetString(2, PadR(cPai, nTamSg))
+		cAlias := oStmt:OpenAlias()
+
+		If !(cAlias)->(Eof())
+			cProd := PadR((cAlias)->B1_COD, TamSX3(cCampo)[1])
+		EndIf
+
+		(cAlias)->(DbCloseArea())
+		oStmt:Destroy()
+	EndIf
+
+	If Empty(cProd)
+		cErro := "produtoPai '" + cPai + "' nao encontrado no SB1 (B1_ZZCODSG)"
+		Return .F.
+	EndIf
+Return .T.
+
+/*/{Protheus.doc} ChaveNegocio
+Chave de negocio gravada em ZZ0_DOCTO: ordem/ticket (SC7) ou contrato/medicao (SC5).
+/*/
+User Function ChaveNegocio(jCab as Json, cEntida as Character) as Character
+	Local cChave := "" as Character
+
+    /*If cEntida == "SC7"
+        cChave := U_JsonStr(jCab, "ordem_pesagem") + "/" + U_JsonStr(jCab, "ticket_pesagem")
+    Else
+        cChave := U_JsonStr(jCab, "contrato") + "/" + U_JsonStr(jCab, "medicao")
+    EndIf*/
+    
+	// TRECHO ACIMA DESCONTINUADO, CONTRATO E MEDICAO SOMENTE SERAO RECEBIDOS QUANDO VINDOS DO ECOTEC
+	cChave := U_JsonStr(jCab, "ordem_pesagem") + "/" + U_JsonStr(jCab, "ticket_pesagem")
+Return Left(cChave, 20)
+
+/*/{Protheus.doc} CodLojaPorCnpj
+Resolve codigo/loja do participante (SA1 cliente ou SA2 fornecedor). Com a tag "cnpj" do
+cabecalho preenchida, posiciona pelo CNPJ (indice 3 ?_FILIAL+?_CGC) e nao encontrar e erro;
+com "cnpj" vazio, usa as tags de codigo (cliente/fornecedor) e "loja" do payload.
+@param jCab, json, cabecalho do payload
+@param cAlias, character, "SA1" (pedido de venda) ou "SA2" (pedido de compra)
+@param cTagCod, character, tag do codigo no payload ("cliente" ou "fornecedor")
+@param cCod, character, (referencia) codigo resolvido
+@param cLoja, character, (referencia) loja resolvida
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .F. quando o CNPJ informado nao esta cadastrado
+/*/
+User Function CodLojaPorCnpj(jCab as Json, cAlias as Character, cTagCod as Character, cCod as Character, cLoja as Character, cErro as Character) as Logical
+    Local aArea   := FWGetArea() as Array
+    Local aAreaAl as Array
+    Local cPref   := SubStr(cAlias, 2, 2) as Character
+    Local cCnpj   := StrTran(StrTran(StrTran(U_JsonStr(jCab, "cnpj"), ".", ""), "/", ""), "-", "") as Character
+    Local nTamCgc := TamSX3(cPref + "_CGC")[1] as Numeric
+    Local lOk     := .T. as Logical
+
+    If Empty(cCnpj)
+        cCod  := PadR(U_JsonStr(jCab, cTagCod), TamSX3(cPref + "_COD")[1])
+        cLoja := PadR(U_JsonStr(jCab, "loja"), TamSX3(cPref + "_LOJA")[1])
+        Return .T.
+    EndIf
+
+    DbSelectArea(cAlias)
+    aAreaAl := (cAlias)->(FWGetArea())
+    (cAlias)->(DbSetOrder(3))
+    If Len(cCnpj) <= nTamCgc .And. (cAlias)->(DbSeek(xFilial(cAlias) + PadR(cCnpj, nTamCgc)))
+        cCod  := (cAlias)->(FieldGet(FieldPos(cPref + "_COD")))
+        cLoja := (cAlias)->(FieldGet(FieldPos(cPref + "_LOJA")))
+    Else
+        lOk   := .F.
+        cErro := IIf(cAlias == "SA1", "Cliente", "Fornecedor") + " com CNPJ " + cCnpj + ;
+                 " nao cadastrado no " + cAlias
+    EndIf
+
+    FWRestArea(aAreaAl)
+    FWRestArea(aArea)
+Return lOk
+
+/*/{Protheus.doc} ItemFormatado
+Ajusta o item do JSON ao tamanho do campo (ex.: "01" -> "0001" em C7_ITEM).
+Item vazio ou com caracteres nao numericos usa a sequencia do array.
+/*/
+User Function ItemFormatado(cItem as Character, cCampo as Character, nSeq as Numeric) as Character
+    Local nTam   := TamSX3(cCampo)[1] as Numeric
+    Local cLimpo := AllTrim(cItem) as Character
+    Local lNum   := !Empty(cLimpo) as Logical
+    Local nI     as Numeric
+
+    For nI := 1 To Len(cLimpo)
+        If !IsDigit(SubStr(cLimpo, nI, 1))
+            lNum := .F.
+            Exit
+        EndIf
+    Next nI
+
+    If lNum .And. Val(cLimpo) > 0
+        Return StrZero(Val(cLimpo), nTam)
+    EndIf
+Return StrZero(nSeq, nTam)
+
+/*/{Protheus.doc} UsuarioIntegracao
+Usuario logado ou o valor padrao informado (REST sem autenticacao / Job).
+/*/
+User Function UsuarioIntegracao(cPadrao as Character) as Character
+    If Type("cUserName") == "C" .And. !Empty(cUserName)
+        Return AllTrim(cUserName)
+    EndIf
+Return cPadrao
+
+/*/{Protheus.doc} TextoLogPedido
+Texto gravado em C7_ZZLOG / C5_ZZLOG.
+Ex.: "pedido de compra incluido pelo usuario totvs em 02/09/2026 as 12:30"
+/*/
+User Function TextoLogPedido(cTipo as Character) as Character
+    Local dHoje := Date() as Date
+Return "pedido de " + cTipo + " incluido pelo usuario " + U_UsuarioIntegracao("SAGI") + ;
+       " em " + StrZero(Day(dHoje), 2) + "/" + StrZero(Month(dHoje), 2) + "/" + StrZero(Year(dHoje), 4) + ;
+       " as " + Left(Time(), 5)
+
+/*/{Protheus.doc} ErroExecAuto
+Consolida o log do ExecAuto (requer lAutoErrNoFile := .T.).
+/*/
+User Function ErroExecAuto() as Character
+    Local aLog := GetAutoGRLog() as Array
+    Local cRet := "" as Character
+    Local nI   as Numeric
+
+    For nI := 1 To Len(aLog)
+        cRet += AllTrim(aLog[nI]) + CRLF
+    Next nI
+
+    If Empty(cRet)
+        cRet := "ExecAuto retornou erro sem mensagem"
+    EndIf
+Return cRet
+
+/*/{Protheus.doc} ProximoNumero
+Proximo numero livre via SXE/SXF (pula numeros ja usados). Indice 1 deve iniciar por FILIAL+NUM.
+/*/
+User Function ProximoNumero(cAlias as Character, cCampo as Character) as Character
+    Local aArea := FWGetArea() as Array
+    Local cNum  := GetSXENum(cAlias, cCampo) as Character
+    Local aAreaAli as Array
+
+    DbSelectArea(cAlias)
+    aAreaAli := (cAlias)->(FWGetArea())
+    (cAlias)->(DbSetOrder(1))
+    While (cAlias)->(DbSeek(xFilial(cAlias) + cNum))
+        ConfirmSX8()
+        cNum := GetSXENum(cAlias, cCampo)
+    EndDo
+
+    FWRestArea(aAreaAli)
+    FWRestArea(aArea)
+Return cNum
+
+/*/{Protheus.doc} FinalizarSX8
+Confirma ou desfaz todas as reservas SXE feitas apos nStack (inclusive as do inicializador
+de C5_NUM/C7_NUM dentro do ExecAuto).
+/*/
+User Function FinalizarSX8(nStack as Numeric, lConfirma as Logical)
+    While GetSX8Len() > nStack
+        If lConfirma
+            ConfirmSX8()
+        Else
+            RollBackSX8()
+        EndIf
+    EndDo
+Return
+
+
+
+
+/*/{Protheus.doc} CodTranspPorCnpj
+Resolve a transportadora (SA4) pelo CNPJ do cabecalho (tag "cnpjtransp").
+Sem CNPJ, usa o codigo informado na tag cTagCod (pode ficar vazio = pedido sem transportadora).
+@type function
+@param jCab, json, cabecalho do payload
+@param cAlias, character, "SA4"
+@param cTagCod, character, tag do codigo no payload (ex.: "transportadora")
+@param cCod, character, (referencia) codigo da transportadora resolvido
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .F. quando o CNPJ informado nao esta cadastrado
+/*/
+User Function CodTranspPorCnpj(jCab as Json, cAlias as Character, cTagCod as Character, cCod as Character, cErro as Character) as Logical
+    Local cCnpj   := StrTran(StrTran(StrTran(U_JsonStr(jCab, "cnpjtransp"), ".", ""), "/", ""), "-", "") as Character
+    Local nTamCgc := TamSX3("A4_CGC")[1] as Numeric
+    Local nTamCod := TamSX3("A4_COD")[1] as Numeric
+    Local lOk     := .T. as Logical
+    Local aAreaAl as Array
+
+    cCod := Space(nTamCod)
+
+    If Empty(cCnpj)
+        cCod := PadR(U_JsonStr(jCab, cTagCod), nTamCod)
+        Return .T.
+    EndIf
+
+    DbSelectArea(cAlias)
+    aAreaAl := (cAlias)->(FWGetArea())
+    (cAlias)->(DbSetOrder(3)) // A4_FILIAL+A4_CGC
+    If Len(cCnpj) <= nTamCgc .And. (cAlias)->(DbSeek(xFilial(cAlias) + PadR(cCnpj, nTamCgc)))
+        cCod := (cAlias)->(FieldGet(FieldPos("A4_COD")))
+    Else
+        lOk   := .F.
+        cErro := "Transportadora com CNPJ " + cCnpj + " nao cadastrada no " + cAlias
+    EndIf
+
+    FWRestArea(aAreaAl)
+Return lOk

@@ -1,0 +1,23 @@
+{
+  "cabecalho": {
+    "cnpj": "",
+    "fornecedor": "000001",
+    "loja": "01",
+    "ordem_pesagem": "TST0001",
+    "ticket_pesagem": "TCK0001",
+    "obspedido": "Pedido de teste da integracao SAGI",
+    "tipoFrete": "F"
+  },
+  "itens": [
+    {
+      "item": "01",
+      "produtoPai": "",
+      "produto": "MP0001",
+      "qtde": 10,
+      "preco_unitario": 100,
+      "ticket_pesagem": "TCK0001",
+      "codsagiprod": "1001",
+      "descprodsagi": "MATERIAL TESTE SAGI"
+    }
+  ]
+}

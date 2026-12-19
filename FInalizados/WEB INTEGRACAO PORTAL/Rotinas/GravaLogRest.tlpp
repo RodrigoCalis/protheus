@@ -1,0 +1,55 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+#DEFINE ALIAS_FORM    "ZZ5"
+#DEFINE ID_MODEL_FORM "ID_MODEL_FORM" + ALIAS_FORM
+
+/*/{Protheus.doc} GravaLogRest
+Funcao para gravar os Logs da integravao AFIP x FullTime (Tabela ZZ5).
+@type function
+@author Cristiano Pedroni
+@since 28/01/2025
+@version 1.0
+@return lRet
+/*/
+
+User Function GravaLogRest(cJson,cInt,cProduto,cStatus,cCodMens,cDescMensagem,cLogInt,nRecnoSB1,lRet,cErroExAuto)
+
+	Local aArea            := lj7GetArea({"ZZ1"})
+	Local aDadosZZ1        := {}
+	Local cTime            := Time()
+	Local dData            := Date()
+	Local nOpc             := 3
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+	Private oModel         := Nil
+
+	Default lRet           := .T.
+	Default cErroExAuto    := ""
+
+	aadd(aDadosZZ1, {"ZZ1_DATA"  , dData        , Nil})
+	aadd(aDadosZZ1, {"ZZ1_HORA"  , cTime        , Nil})
+	aadd(aDadosZZ1, {"ZZ1_INT"   , cInt         , Nil})
+	aadd(aDadosZZ1, {"ZZ1_PROD"  , cProduto     , Nil})
+	aadd(aDadosZZ1, {"ZZ1_JSON"  , cJson        , Nil})
+	aadd(aDadosZZ1, {"ZZ1_INTSTA", cStatus      , Nil})
+	aadd(aDadosZZ1, {"ZZ1_INTCOD", cCodMens     , Nil})
+	aadd(aDadosZZ1, {"ZZ1_INTMEN", cDescMensagem, Nil})
+	aadd(aDadosZZ1, {"ZZ1_INTLOG", cLogInt      , Nil})
+	aadd(aDadosZZ1, {"ZZ1_RECNO" , nRecnoSB1    , Nil})
+	aDadosZZ1 := FWVetByDic(aDadosZZ1, "ZZ1")
+
+	u_LOGAPIREST(aDadosZZ1,nOpc)
+
+	IF lMsErroAuto
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	EndIF
+
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto)

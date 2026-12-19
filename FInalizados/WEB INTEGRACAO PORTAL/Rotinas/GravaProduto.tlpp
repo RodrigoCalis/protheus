@@ -1,0 +1,47 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} GravaProduto
+Funcao para ExecAuto da rotina MATA010 - Cadastro de Produto (Inclusao e Alteracao).
+@type function
+@author Cristiano Pedroni
+@since 21/01/2025
+@version 1.0
+@return lRet,cErroExAuto,nRecnoSB1
+/*/
+
+User Function GravaProduto(aProduto,aDadosSBZ,lRet,cErroExAuto,nRecnoSB1)
+
+	Local aArea            := lj7GetArea({"SB1"})
+	Local aLog             := {}
+
+	Default lRet           := .T.
+	Default cErroExAuto    := ""
+	Default nRecnoSB1      := 0
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+	Private oModel         := Nil
+	Private aRotina        := {}
+
+	oModel := FwLoadModel("MATA010")
+
+	FWMVCRotAuto( oModel,"SB1",MODEL_OPERATION_INSERT,{{"SB1MASTER", aProduto},{"SBZDETAIL", aDadosSBZ}})
+
+	IF lMsErroAuto
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	Else
+		nRecnoSB1 := SB1->(Recno())
+	EndIF
+
+	oModel:DeActivate()
+	oModel:Destroy()
+	oModel := NIL
+
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto,nRecnoSB1)

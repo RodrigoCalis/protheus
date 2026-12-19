@@ -1,0 +1,164 @@
+#include 'totvs.ch'
+#include 'topconn.ch'
+#include 'tbiconn.ch'
+#include 'protheus.ch'
+#include 'tlpp-core.th'
+#include 'tlpp-rest.th'
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} SagiProcFila
+Processamento da fila de integracao (ZZ0) por origem: le os registros P/R e gera
+PC (MATA121) / PV (MATA410) no layout SAGI. Processar e usado pelo SAGIJOB (origem SAGI);
+LerFila tambem e usado pelo processaEcotec (origem ECOTEC, que tem conversao de layout propria).
+@type class
+@author Gustavo
+@since 09/10/2026
+/*/
+Class SagiProcFila
+    Private Data cTagLog as Character
+
+    Public Method New(cTagLog ) Constructor
+    Public Method LerFila(cOrigem) as Array
+    Public Method Processar(nRecno, aTot )
+    Private Method LogMsg(cMsg )
+EndClass
+
+/*/{Protheus.doc} New
+@param cTagLog, character, prefixo do log no console (ex.: "SAGIJOB", "ECOTECJOB")
+/*/
+Method New(cTagLog ) Class SagiProcFila
+    ::cTagLog := IIf(Empty(cTagLog), "SAGIFILA", cTagLog)
+Return Self
+
+/*/{Protheus.doc} LerFila
+Recnos pendentes (P) e para reprocessar (R) da origem informada, somente da filial
+em que o Job esta sendo executado (cFilAnt), em ordem de chegada.
+@param cOrigem, character, ZZ0_ORIGEM (SAGI / ECOTEC)
+@return array, recnos da ZZ0
+/*/
+Method LerFila(cOrigem as Character) as Array Class SagiProcFila
+    Local aRecnos := {} as Array
+    Local nTamOri := TamSX3("ZZ0_ORIGEM")[1] as Numeric
+    Local cQuery  := "" as Character
+    Local cAlias  := "" as Character
+    Local oStmt   as Object
+
+    cQuery := "SELECT R_E_C_N_O_ RECNO FROM " + RetSqlName("ZZ0") + ;
+              " WHERE ZZ0_FILIAL = ? AND ZZ0_STATUS IN ('P','R') AND ZZ0_ORIGEM = ? AND D_E_L_E_T_ = ' '" + ;
+              " ORDER BY ZZ0_DTINC, ZZ0_HRINC"
+
+    oStmt := FWExecStatement():New(cQuery)
+    oStmt:SetString(1, FWxFilial("ZZ0"))
+    oStmt:SetString(2, PadR(cOrigem, nTamOri))
+    cAlias := oStmt:OpenAlias()
+
+    While !(cAlias)->(Eof())
+        aAdd(aRecnos, (cAlias)->RECNO)
+        (cAlias)->(DbSkip())
+    EndDo
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+Return aRecnos
+
+/*/{Protheus.doc} Processar
+Processa um registro da fila de forma isolada (erro em um registro nao derruba o lote).
+O pedido e gerado na filial em que o Job esta sendo executado (cFilAnt), sem troca de filial.
+A filial do registro ja foi definida no recebimento (header tenantID -> ZZ0_FILIAL) e o Job
+le somente a ZZ0 da sua filial.
+@param nRecno, numeric, recno da ZZ0
+@param aTot, array, totalizador {integrados, erros} (atualizado por referencia)
+/*/
+Method Processar(nRecno as Numeric, aTot as Array) Class SagiProcFila
+    Local oFila   := SagiFila():New() as Object
+    Local cErro   := "" as Character
+    Local cMsg    := "" as Character
+    Local cEntida := "" as Character
+    Local lOk     := .F. as Logical
+    Local nSX8Ini := 0 as Numeric
+    Local nModBkp := nModulo as Numeric
+    Local jPay
+    Local oPed
+    Local oError
+
+    DbSelectArea("ZZ0")
+    ZZ0->(DbGoTo(nRecno))
+    If ZZ0->(Eof()) .Or. !(ZZ0->ZZ0_STATUS $ "PR") .Or. !ZZ0->(SimpleLock())
+        Return
+    EndIf
+    // reconfere o status sob lock (pode ter mudado entre a leitura e o lock)
+    If !(ZZ0->ZZ0_STATUS $ "PR")
+        ZZ0->(MsUnlock())
+        Return
+    EndIf
+    cEntida := AllTrim(ZZ0->ZZ0_ENTIDA)
+    nSX8Ini := GetSX8Len()
+
+    Try
+        jPay := U_LerPayload(ZZ0->ZZ0_JSON, @cErro)
+
+        If ValType(jPay) == "J"
+            If cEntida <> "SC7" .And. cEntida <> "SC5"
+                cErro := "Entidade nao suportada: " + cEntida
+            EndIf
+        ElseIf Empty(cErro)
+            cErro := "Payload invalido"
+        EndIf
+
+        If Empty(cErro)
+            If cEntida == "SC7"
+                oPed := SagiPedCompra():New()
+            Else
+                oPed := SagiPedVenda():New()
+            EndIf
+
+            // modulo conforme a entidade (MATA121/MATA410 dependem de nModulo)
+            nModBkp := nModulo
+            nModulo := IIf(cEntida == "SC7", 2, 5)   // 2=SIGACOM | 5=SIGAFAT
+            lOk := oPed:Gerar(jPay)
+            If lOk
+                cMsg := "Sucesso: Pedido " + cEntida + " " + oPed:GetNumero() + " gerado"
+            Else
+                cErro := oPed:GetErro()
+            EndIf
+        EndIf
+    Catch oError
+        lOk   := .F.
+        cErro := "Erro inesperado: " + oError:Description
+        If InTransact()
+            DisarmTransaction()
+        EndIf
+        While GetSX8Len() > nSX8Ini
+            RollBackSX8()
+        EndDo
+    EndTry
+
+    nModulo := nModBkp
+
+    If !lOk .And. Empty(cErro)
+        cErro := "Falha na geracao do pedido " + cEntida + " sem mensagem de erro"
+    EndIf
+
+    If lOk
+        If !oFila:Sucesso(nRecno, cMsg)
+            ::LogMsg("Falha ao atualizar ZZ0 recno " + cValToChar(nRecno) + " - status nao gravado: " + cMsg)
+        EndIf
+        aTot[1]++
+    Else
+        If !oFila:Erro(nRecno, cErro)
+            ::LogMsg("Falha ao atualizar ZZ0 recno " + cValToChar(nRecno) + " - status nao gravado: " + cErro)
+        EndIf
+        aTot[2]++
+    EndIf
+
+    ZZ0->(DbGoTo(nRecno))
+    ZZ0->(MsUnlock())
+Return
+
+/*/{Protheus.doc} LogMsg
+Log no console do AppServer com o prefixo do Job.
+/*/
+Method LogMsg(cMsg as Character) Class SagiProcFila
+    ConOut("[" + ::cTagLog + "] " + DToC(Date()) + " " + Time() + " " + cMsg)
+Return

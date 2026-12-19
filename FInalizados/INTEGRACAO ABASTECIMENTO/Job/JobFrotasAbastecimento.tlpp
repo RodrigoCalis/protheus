@@ -1,0 +1,226 @@
+#INCLUDE 'totvs.ch'
+#INCLUDE 'topconn.ch'
+#INCLUDE "tlpp-core.th"
+
+#DEFINE ENTER  "<br>"
+
+/*/{Protheus.doc} JobFrotasAbastecimento
+Job para integracao do Abastecimento Posto Interno (Modulo Gestao de Frotas).
+@type function
+@version 12.1.2410
+@author Cristiano Pedroni
+@since 10/06/2025
+@return Nil
+/*/
+
+User Function JobFrotasAbastecimento(aEmpFil)
+
+	Private lJob     := .f.
+	Private cEmpresa := ""
+	Private cFil     := ""
+	Private cUserId  := ""
+
+	Public __cUserId
+
+	Default aEmpFil :={"01", "0201"}
+
+	If len(aEmpFil) >= 2 .and. (isBlind() .or. Type("cFilAnt") == "U")
+
+		cEmpresa := aEmpFil[1] // Codigo da Empresa
+		cFil     := aEmpFil[2] // Codigo da Filial
+		lJob     := .T.
+
+		Conout('cEmpresa:' + cEmpresa)
+		Conout('cFilial:' + cFil)
+
+		RpcSetType( 3 )
+		RpcSetEnv(cEmpresa,cFil)
+
+		cUserId := GetNewPar("ZZ_INTAB12","000165") // Id do Usuario para integracao do Abastecimento
+		__cUserId := cUserId 						// Altera o usuario para integracao do Abastecimento utilizando login user.frotas
+
+		Conout("--------------------------------------------------------------------------------------------------")
+		Conout("------- [JobFrotasAbastecimento] - Job Frotas Abastecimento---------------------------------------")
+		Conout("--------" + dtoc(date()) + " " + time() + "-------------------------------------------------------")
+
+		RunJob()
+
+		Conout("------- [JobFrotasAbastecimento] - Executado com sucesso -----------")
+
+		Conout("-----------------------------------------------------------")
+		Conout("------- [JobFrotasAbastecimento] - Finalizando Integracao ----------")
+		Conout("-------" + dtoc(date()) + " " + time() + "-----------------")
+
+		RpcClearEnv()
+
+	Else
+
+		cFil := FWCodFil()
+		FWMsgRun(, {|| RunJob() },,"Aguarde, executando o JOB Gestão de Frotas - Abastecimento Posto Interno")
+
+	EndIf
+
+Return(Nil)
+
+Static Function RunJob()
+
+	Local aArea          := lj7GetArea({"TQN", "ZZ2"})
+	Local dDataEmail     := GetNewPar("ZZ_INTAB14","") // Data envio de E-mail log Integracao Abastecimento.
+	Local cMail          := GetNewPar("ZZ_INTAB15","") // Informar os Emails para envio Log da Integracao.
+	Local oAbastecimento := ClassFrotas():New()
+	Local oJson          := Nil
+	Local dEmissao       := DDATABASE
+	Local cMensagem      := "Os dados do abastecimento Posto Interno foram gerados com Sucesso."
+	Local cTitulo        := "Integração Abastecimento Posto Interno"
+	Local cSubject       := "[PROTHEUS] Gestão de Frotas - Problema Integração Abastecimento - Filial " + cFil
+	Local cBody          := "" 
+	Local lRet           := .T.
+	Local aDadosZZ2      := {}
+	Local aFile          := {}
+
+	Private lIntErro     := .F.
+
+	aDadosZZ2 := oAbastecimento:ValidaDataHoraAbastecimento(cFil)
+
+	If Len(aDadosZZ2) > 0
+		lRet := oAbastecimento:AtualizaHoraAbastecimento(aDadosZZ2)
+	EndIf
+
+	oJson := oAbastecimento:GetAbastecimento(cFil)
+
+	If Len(oJson) > 0
+		lRet := ProcessaAbastecimento(oJson)
+		If !(lRet)
+			cMensagem := "Ocorreu erro na atualização da tabela Log de Integração Fon Prime!"
+		Else
+			If lIntErro
+				cMensagem := "Os dados do abastecimento Posto Interno foram integrados, porém existem registros com Erro. Favor verificar Log da integração!"
+			EndIf
+		EndIf
+	Else
+		cMensagem := "Não foram encontrados dados para Integração do Abastecimento!"
+	EndIf
+
+	// Envia e-mail do Log de Integracao se houver registros com erro.
+	If Empty(dDataEmail) .or. (dDataEmail < dEmissao)
+		cBody := oAbastecimento:GetDadosAbastecimentoErro(cFil)
+		If !Empty(cBody)
+			u_EnviaEmail(cMail,cSubject,cBody,aFile)
+			PutMv("ZZ_INTAB14",dEmissao)
+		EndIf
+	EndIf
+
+	If !(lJob)
+		If lRet
+			If !(lIntErro)
+				FWAlertSuccess(cMensagem,cTitulo)
+			Else
+				FWAlertWarning(cMensagem,cTitulo)
+			EndIf
+		Else
+			FWAlertError(cMensagem,cTitulo)
+		EndIf
+	EndIf
+
+	FreeObj(oJson)
+	FreeObj(oAbastecimento)
+	lj7RestArea(aArea)
+
+Return
+
+/*
+Funcao para processamento dos Abastecimentos do Posto Interno.
+*/
+Static Function ProcessaAbastecimento(oJson)
+
+	Local cGrupo      := FWGrpCompany()
+	Local dEmissao    := DDATABASE
+	Local cHora       := Time()
+	Local lRet        := .T.
+	Local aAbast      := {}
+	Local aDadosZZ2   := {}
+	Local cLog        := "Registro incluido em " + DTOC(Date()) + " as " + Time() + " pela Rotina JobFrotasAbastecimento"
+	Local cErroExAuto := ""
+	Local cStatus     := ""
+	Local cBkpUser    := ""
+	Local nRecnoTQN   := 0
+	Local nRecnoZZ2   := 0
+	Local i
+
+	For i := 1 to Len(oJson)
+
+		aAbast := {;
+		{'TQN_FILIAL', PadR(oJson[i]:GetJsonObject( 'filial' ) , TAMSX3("TQN_FILIAL")[1])     , Nil},; // filial
+		{'TQN_PLACA' , PadR(oJson[i]:GetJsonObject( 'placa' ) , TAMSX3("TQN_PLACA")[1])       , Nil},; // placa
+		{'TQN_FROTA' , PadR(oJson[i]:GetJsonObject( 'frota' ) , TAMSX3("TQN_FROTA")[1])       , Nil},; // código do Veículo
+		{'TQN_CNPJ'  , PadR(oJson[i]:GetJsonObject( 'cnpj' ), TAMSX3("TQN_CNPJ")[1])          , Nil},; // cnpj
+		{'TQN_CODCOM', PadR(oJson[i]:GetJsonObject( 'combustivel' ) , TAMSX3("TQN_CODCOM")[1]), Nil},; // código combustível
+		{'TQN_DTABAS', STOD(oJson[i]:GetJsonObject( 'data_abast' ))                           , Nil},; // data abastecimento
+		{'TQN_HRABAS', oJson[i]:GetJsonObject( 'hora_abast' )                                 , Nil},; // hora abastecimento
+		{'TQN_TANQUE', PadR(oJson[i]:GetJsonObject( 'tanque' ) , TAMSX3("TQN_TANQUE")[1])     , Nil},; // código do tanque
+		{'TQN_BOMBA' , PadR(oJson[i]:GetJsonObject( 'bomba' ) , TAMSX3("TQN_BOMBA")[1])       , Nil},; // código da bomba
+		{'TQN_QUANT' , oJson[i]:GetJsonObject( 'quantidade' )                                 , Nil},; // quantidade
+		{'TQN_VALUNI', oJson[i]:GetJsonObject( 'valor_unitario' )                             , Nil},; // valor unitário
+		{'TQN_HODOM' , oJson[i]:GetJsonObject( 'hodometro' )                                  , Nil},; // hodômetro
+		{'TQN_CODMOT', PadR(oJson[i]:GetJsonObject( 'motorista' ) , TAMSX3("TQN_CODMOT")[1])  , Nil},; // código do motorista
+		{'TQN_POSTO' , PadR(oJson[i]:GetJsonObject( 'posto' ) , TAMSX3("TQN_POSTO")[1])       , Nil},; // código do posto
+		{'TQN_LOJA'  , PadR(oJson[i]:GetJsonObject( 'loja_posto' ), TAMSX3("TQN_LOJA")[1])    , Nil},; // loja do posto
+		{'TQN_NOTFIS', PadR( '' , TAMSX3("TQN_NOTFIS")[1])                                    , Nil},; // nota fiscal
+		{'TQN_ZZLOG' , cLog                                                                   , Nil}}  // nota fiscal
+		lRet        := .T.
+		nRecnoTQN   := 0
+		cErroExAuto := ""
+
+		u_GravaAbastecimento(cGrupo,cFil,aAbast,@lRet,@cErroExAuto,@nRecnoTQN)
+
+		nRecnoZZ2 := oJson[i]:GetJsonObject( 'recno' )
+
+		If lRet
+			cStatus  := "I"
+		Else
+			cStatus  := "E"
+			lIntErro := .T.
+		EndIf
+
+		aAdd(aDadosZZ2,{;
+			nRecnoZZ2,;
+			nRecnoTQN,;
+			cStatus,;
+			cErroExAuto,;
+			dEmissao,;
+			cHora})
+
+	Next i
+
+	If Len(aDadosZZ2) > 0
+		lRet := AtualizaStatusIntegracao(aDadosZZ2)
+	EndIf
+
+	__cUserId := cBkpUser
+
+Return(lRet)
+
+/*
+Funcao para atualizar Status da integracao (Tabela ZZ2).
+*/
+Static Function AtualizaStatusIntegracao(aDadosZZ2)
+
+	Local lRet      := .T.
+	Local nRecnoZZ2 := 0
+	Local i
+
+	For i := 1 to Len(aDadosZZ2)
+		nRecnoZZ2 := aDadosZZ2[i,1]
+		ZZ2->(dbGoTo(nRecnoZZ2))
+		Reclock("ZZ2",.F.)
+		ZZ2->ZZ2_RECNO  := aDadosZZ2[i,2] // recno tabela TQN
+		ZZ2->ZZ2_INTSTA := aDadosZZ2[i,3] // status da integracao
+		ZZ2->ZZ2_INTLOG := aDadosZZ2[i,4] // log da integracao
+		ZZ2->ZZ2_PROCDT := aDadosZZ2[i,5] // data processamento
+		ZZ2->ZZ2_PROCHR := aDadosZZ2[i,6] // hora processamento
+		ZZ2->(MsUnlock())
+	Next i
+
+Return(lRet)
+
+

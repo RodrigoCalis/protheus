@@ -1,0 +1,527 @@
+#INCLUDE "totvs.ch"
+#INCLUDE "protheus.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} ClassCadastros
+Classe para retorno dos dados referente aos cadastros de Produtos, Clientes e Fornecedores.
+@type function
+@author Cristiano Pedroni
+@since 28/12/2023
+@version 1.0
+@return lRet
+/*/
+
+Class ClassCadastros
+
+	data cProduto  as character
+	data cGrupo    as character
+	data cCliente  as character
+	data cLojaCli  as character
+	data cFornece  as character
+	data cLojaFor  as character
+	data cFil      as character
+	data cUsuario  as character
+	data cArmazem  as character
+	data cEndereco as character
+	data cUnidade  as character
+	data cNcm      as character
+	data cRecurso  as character
+	data cCampo    as character
+
+	public method New() CONSTRUCTOR
+	public method GetProduto()
+	public method GetGrupoProduto()
+	public method GetCliente()
+	public method GetFornecedor()
+	public method GetEmpresa()
+	public method GetUsuario()
+	public method ValidaEndereco()
+	public method GetNcm()
+	public method GetUnidade()
+	public method GetLocalImpressao()
+	public method ValidaTESInteligente()
+
+EndClass
+
+/*
+Método Construtor da classe.
+*/
+Method New(cFil,cProduto,cGrupo,cCliente,cLojaCli,cFornece,cLojaFor,cUsuario,cArmazem,cEndereco,cUnidade,cNcm,cRecurso,cCampo) Class ClassCadastros
+
+	default cProduto  := ""
+	default cGrupo    := ""
+	default cCliente  := ""
+	default cLojaCli  := ""
+	default cFornece  := ""
+	default cLojaFor  := ""
+	default cUsuario  := ""
+	default cArmazem  := ""
+	default cEndereco := ""
+
+	Self:cProduto  := cProduto
+	Self:cGrupo    := cGrupo
+	Self:cCliente  := cCliente
+	Self:cLojaCli  := cLojaCli
+	Self:cFornece  := cFornece
+	Self:cLojaFor  := cLojaFor
+	Self:cFil      := cFil
+	Self:cUsuario  := cUsuario
+	Self:cArmazem  := cArmazem
+	Self:cEndereco := cEndereco
+	Self:cUnidade  := cUnidade
+	Self:cNcm      := cNcm
+	Self:cRecurso  := cRecurso
+	Self:cCampo    := cCampo
+
+Return
+
+/*
+Método retorna os dados cadastrais do Produto (Tabela SB1).
+*/
+Method GetProduto(cProduto) Class ClassCadastros
+
+	Local aArea    := lj7GetArea({"SB1"})
+	Local cAlias   := ""
+	Local cQuery   := ""
+	Local aProduto := {}
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	B1_COD AS PRODUTO, " + CRLF
+	cQuery += " 	B1_DESC AS DESCRICAO, " + CRLF
+	cQuery += " 	B1_TIPO AS TIPO, " + CRLF
+	cQuery += " 	B1_UM AS UM, " + CRLF
+	cQuery += " 	B1_POSIPI AS NCM, " + CRLF
+	cQuery += " 	B1_GRUPO AS GRUPO, " + CRLF
+	cQuery += " 	CASE WHEN B1_RASTRO = 'L' THEN 'S' ELSE 'N' END AS RASTRO, " + CRLF
+	cQuery += " 	CASE WHEN B1_LOCALIZ = 'S' THEN 'S' ELSE 'N' END AS LOCALIZ, " + CRLF
+	cQuery += " 	B1_LOCPAD AS LOCAL_PADRAO, " + CRLF
+	cQuery += " 	B1_ZZLOCPR AS LOCAL_PRODUCAO " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SB1") + " B1 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND B1_FILIAL = '" + XFilial("SB1") + "' " + CRLF
+	cQuery += " 	AND B1_COD = '" + cProduto + "' " + CRLF
+	cQuery += " 	AND B1.D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aProduto,{;
+				(cAlias)->PRODUTO,;
+				(cAlias)->DESCRICAO,;
+				(cAlias)->TIPO,;
+				(cAlias)->UM,;
+				(cAlias)->NCM,;
+				(cAlias)->RASTRO,;
+				(cAlias)->LOCALIZ,;
+				(cAlias)->GRUPO,;
+				(cAlias)->LOCAL_PADRAO,;
+				(cAlias)->LOCAL_PRODUCAO})
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(aProduto)
+
+/*
+Método retorna os dados cadastrais do Grupo de Produto (Tabela SBM).
+*/
+Method GetGrupoProduto(cGrupo) Class ClassCadastros
+
+	Local aArea  := lj7GetArea({"SBM"})
+	Local cAlias := ""
+	Local cQuery := ""
+	Local aGrupo := {}
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	BM_GRUPO AS GRUPO, " + CRLF
+	cQuery += " 	BM_DESC AS DESCRICAO, " + CRLF
+	cQuery += " 	BM_ZZMOTPE AS MOTIVO_PERDA, " + CRLF
+	cQuery += " 	BM_ZZEND AS ENDERECO " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SBM") + " BM " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND BM_FILIAL = '" + XFilial("SBM") + "' " + CRLF
+	cQuery += " 	AND BM_GRUPO = '" + cGrupo + "' " + CRLF
+	cQuery += " 	AND BM.D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aGrupo,{;
+				(cAlias)->GRUPO,;
+				(cAlias)->DESCRICAO,;
+				(cAlias)->MOTIVO_PERDA,;
+				(cAlias)->ENDERECO})
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(aGrupo)
+
+/*
+Método retorna os dados cadastrais do Cliente (Tabela SA1).
+*/
+Method GetCliente(cCliente,cLojaCli) Class ClassCadastros
+
+	Local aArea    := lj7GetArea({"SA1"})
+	Local cAlias   := ""
+	Local cQuery   := ""
+	Local aCliente := {}
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	A1_COD AS CODIGO, " + CRLF
+	cQuery += " 	A1_LOJA AS LOJA, " + CRLF
+	cQuery += " 	A1_NOME AS NOME " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SA1") + " A1 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND A1_FILIAL = '" + XFilial("SA1") + "' " + CRLF
+	cQuery += " 	AND A1_COD = '" + cCliente + "' " + CRLF
+	cQuery += " 	AND A1_LOJA = '" + cLojaCli + "' " + CRLF
+	cQuery += " 	AND A1.D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aCliente,{;
+				(cAlias)->CODIGO,;
+				(cAlias)->LOJA,;
+				(cAlias)->NOME})
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(aCliente)
+
+/*
+Método retorna os dados cadastrais do Fornecedor (Tabela SA2).
+*/
+Method GetFornecedor(cFornece,cLojaFor) Class ClassCadastros
+
+	Local aArea       := lj7GetArea({"SA2"})
+	Local cAlias      := ""
+	Local cQuery      := ""
+	Local aFornecedor := {}
+
+	cQuery := " SELECT " + CRLF
+
+	cQuery += " 	A2_COD AS CODIGO, " + CRLF
+	cQuery += " 	A2_LOJA AS LOJA, " + CRLF
+	cQuery += " 	A2_NOME AS NOME, " + CRLF
+	cQuery += " 	A2_NREDUZ AS NOME_FANTASIA, " + CRLF
+	cQuery += " 	A2_END AS ENDERECO, " + CRLF
+	cQuery += " 	A2_BAIRRO AS BAIRRO, " + CRLF
+	cQuery += " 	A2_EST AS ESTADO, " + CRLF
+	cQuery += " 	CC2_MUN AS MUNICIPIO, " + CRLF
+	cQuery += " 	A2_CEP AS CEP, " + CRLF
+	cQuery += " 	A2_COMPLEM AS COMPLEMENTO, " + CRLF
+	cQuery += " 	A2_CGC AS CNPJ, " + CRLF
+	cQuery += " 	A2_INSCR AS INSCRICAO_ESTADUAL " + CRLF
+
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SA2") + " A2 " + CRLF
+
+	cQuery += " LEFT JOIN " + CRLF
+	cQuery += " 	" + RetSqlName("CC2") + " CC2 " + CRLF
+	cQuery += " ON 1 = 1 " + CRLF
+	cQuery += " 	AND CC2_FILIAL = '" + XFilial("CC2") + "' " + CRLF
+	cQuery += " 	AND CC2_EST = A2_EST " + CRLF
+	cQuery += " 	AND CC2_CODMUN = A2_COD_MUN " + CRLF
+	cQuery += " 	AND CC2.D_E_L_E_T_ = '' " + CRLF
+
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND A2_FILIAL = '" + XFilial("SA2") + "' " + CRLF
+	cQuery += " 	AND A2_COD = '" + cFornece + "' " + CRLF
+	cQuery += " 	AND A2_LOJA = '" + cLojaFor + "' " + CRLF
+	cQuery += " 	AND A2.D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aFornecedor,(cAlias)->CODIGO)
+			aAdd(aFornecedor,(cAlias)->LOJA)
+			aAdd(aFornecedor,(cAlias)->NOME)
+			aAdd(aFornecedor,(cAlias)->NOME_FANTASIA)
+			aAdd(aFornecedor,(cAlias)->ENDERECO)
+			aAdd(aFornecedor,(cAlias)->BAIRRO)
+			aAdd(aFornecedor,(cAlias)->ESTADO)
+			aAdd(aFornecedor,(cAlias)->MUNICIPIO)
+			aAdd(aFornecedor,(cAlias)->CEP)
+			aAdd(aFornecedor,(cAlias)->COMPLEMENTO)
+			aAdd(aFornecedor,(cAlias)->CNPJ)
+			aAdd(aFornecedor,(cAlias)->INSCRICAO_ESTADUAL)
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(aFornecedor)
+
+/*
+Método retorna os dados cadastrais da Empresa (Tabela SYS_COMPANY).
+*/
+Method GetEmpresa(cFil) Class ClassCadastros
+
+	Local aArea    := GetArea()
+	Local cAlias   := ""
+	Local cQuery   := ""
+	Local aEmpresa := {}
+
+	cQuery := " SELECT " + CRLF
+
+	cQuery += " 	M0_CODFIL AS CODFILIAL, " + CRLF
+	cQuery += " 	M0_NOMECOM AS NOME, " + CRLF
+	cQuery += " 	M0_ENDENT AS ENDERECO, " + CRLF
+	cQuery += " 	M0_BAIRENT AS BAIRRO, " + CRLF
+	cQuery += " 	M0_CEPENT AS CEP, " + CRLF
+	cQuery += " 	M0_ESTENT AS ESTADO, " + CRLF
+	cQuery += " 	M0_CIDENT AS MUNICIPIO, " + CRLF
+	cQuery += " 	M0_CGC AS CNPJ, " + CRLF
+	cQuery += " 	M0_INSC AS INSCRICAO_ESTADUAL " + CRLF
+
+	cQuery += " FROM " + CRLF
+	cQuery += " 	SYS_COMPANY " + CRLF
+
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND M0_CODFIL = '" + cFil + "' " + CRLF
+	cQuery += " 	AND D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aEmpresa,(cAlias)->CODFILIAL)
+			aAdd(aEmpresa,(cAlias)->NOME)
+			aAdd(aEmpresa,(cAlias)->ENDERECO)
+			aAdd(aEmpresa,(cAlias)->BAIRRO)
+			aAdd(aEmpresa,(cAlias)->CEP)
+			aAdd(aEmpresa,(cAlias)->ESTADO)
+			aAdd(aEmpresa,(cAlias)->MUNICIPIO)
+			aAdd(aEmpresa,(cAlias)->CNPJ)
+			aAdd(aEmpresa,(cAlias)->INSCRICAO_ESTADUAL)
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	RestArea(aArea)
+
+Return(aEmpresa)
+
+/*
+Método retorna os dados cadastrais da Empresa (Tabela SYS_COMPANY).
+*/
+Method GetUsuario(cUsuario) Class ClassCadastros
+
+	Local aArea    := GetArea()
+	Local cAlias   := ""
+	Local cQuery   := ""
+	Local aUsuario := {}
+
+	cQuery := " SELECT " + CRLF
+
+	cQuery += " 	USR_CODIGO AS LOGIN, " + CRLF
+	cQuery += " 	USR_NOME AS NOME, " + CRLF
+	cQuery += " 	USR_EMAIL AS EMAIL " + CRLF
+
+	cQuery += " FROM " + CRLF
+	cQuery += " 	SYS_USR " + CRLF
+
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND USR_ID = '" + cUsuario + "' " + CRLF
+	cQuery += " 	AND D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aUsuario,(cAlias)->LOGIN)
+			aAdd(aUsuario,(cAlias)->NOME)
+			aAdd(aUsuario,(cAlias)->EMAIL)
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	RestArea(aArea)
+
+Return(aUsuario)
+
+/*
+Método para validar se Endereco existe (Tabela SBE).
+*/
+Method ValidaEndereco(cFil,cArmazem,cEndereco) Class ClassCadastros
+
+	Local aArea    := lj7GetArea({"SBE"})
+	Local cAlias   := ""
+	Local cQuery   := ""
+	Local lRet     := .T.
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	BE_LOCALIZ AS ENDERECO " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SBE") + " BE " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND BE_FILIAL = '" + cFil + "' " + CRLF
+	If !Empty(cArmazem)
+		cQuery += " 	AND BE_LOCAL = '" + cArmazem + "' " + CRLF
+	EndIf
+	cQuery += " 	AND BE_LOCALIZ = '" + cEndereco + "' " + CRLF
+	cQuery += " 	AND BE.D_E_L_E_T_ = '' " + CRLF
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(Eof())
+		lRet := .F.
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(lRet)
+
+/*
+Método para validar se Ncm existe no cadastro de NCM (Tabela SYD - NCM).
+*/
+Method GetNcm(cFil,cNcm) Class ClassCadastros
+
+	Local aArea      := lj7GetArea({"SYD"})
+	Local cAlias     := ""
+	Local cQuery     := ""
+	Local lExisteNcm := .T.
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	YD_TEC AS NCM " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SYD") + " YD " + CRLF
+	cQuery += " WHERE " + CRLF
+	cQuery += " 	1 = 1 " + CRLF
+	cQuery += " 	AND YD_FILIAL = '" + xFilial("SYD") + "' " + CRLF
+	cQuery += " 	AND YD_TEC = '" + cNcm + "' " + CRLF
+	cQuery += " 	AND YD.D_E_L_E_T_ = ' ' " + CRLF
+
+	MemoWrite("\sql\ClassCadastros_GetNcm_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery New Alias (cAlias := GetNextAlias())
+
+	IF (cAlias)->(Eof())
+		lExisteNcm := .F.
+	EndIf
+
+	(cAlias)->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(lExisteNcm)
+
+/*
+Método para validar se Unidade existe no cadastro da Unidade de Medida (Tabela SAH - Campo AH_UNIMED).
+*/
+Method GetUnidade(cFil,cUnidade) Class ClassCadastros
+
+	Local aArea      := lj7GetArea({"SAH"})
+	Local cAlias     := ""
+	Local cQuery     := ""
+	Local lExisteUni := .T.
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	AH_UNIMED AS UNIDADE " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SAH") + " AH " + CRLF
+	cQuery += " WHERE " + CRLF
+	cQuery += " 	1 = 1 " + CRLF
+	cQuery += " 	AND AH_FILIAL = '" + xFilial("SAH") + "' " + CRLF
+	cQuery += " 	AND AH_UNIMED = '" + cUnidade + "' " + CRLF
+	cQuery += " 	AND AH.D_E_L_E_T_ = ' ' " + CRLF
+
+	MemoWrite("\sql\ClassCadastros_GetUnidade_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery New Alias (cAlias := GetNextAlias())
+
+	IF (cAlias)->(Eof())
+		lExisteUni := .F.
+	EndIf
+
+	(cAlias)->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(lExisteUni)
+
+/*
+Método retorna o Local de Impressão do Recurso (Tabela SH1).
+*/
+Method GetLocalImpressao(cFil,cRecurso) Class ClassCadastros
+
+	Local aArea   := lj7GetArea({"SH1"})
+	Local cAlias  := ""
+	Local cQuery  := ""
+	Local cLocImp := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	H1_ZZLOCIM " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SH1") + " H1 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND H1_FILIAL = '" + XFilial("SH1") + "' " + CRLF
+	cQuery += " 	AND H1_CODIGO = '" + cRecurso + "' " + CRLF
+	cQuery += " 	AND H1.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassCadastros_GetLocalImpressao_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		cLocImp := (cAlias)->H1_ZZLOCIM
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(cLocImp)
+
+/*
+Método valida cadastro da TES Inteligente (Tabela SFM).
+*/
+Method ValidaTESInteligente(cFil,cCampo) Class ClassCadastros
+
+	Local aArea   := lj7GetArea({"SFM"})
+	Local cAlias  := ""
+	Local cQuery  := ""
+	Local lExiste := .F.
+
+	cQuery := " SELECT * FROM " + CRLF
+	cQuery += " 	" + RetSqlName("SFM") + " FM " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND FM_FILIAL = '" + XFilial("SFM") + "' " + CRLF
+	cQuery += " 	AND " + cCampo + " " + CRLF
+	cQuery += " 	AND FM_TE <> ' ' " + CRLF
+	cQuery += " 	AND FM.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassCadastros_ValidaTESInteligente_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		lExiste := .T.
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	Lj7RestArea(aArea)
+
+Return(lExiste)
+

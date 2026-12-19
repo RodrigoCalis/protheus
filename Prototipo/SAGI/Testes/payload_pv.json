@@ -1,0 +1,34 @@
+{
+  "cabecalho": {
+    "tipo": "N",
+    "cnpj": "",
+    "cliente": "000001",
+    "loja": "01",
+    "condicao_pagamento": "001",
+    "natureza": "10101",
+    "integra_balanca": "N",
+    "ordem_pesagem": "TSTPV0001",
+    "ticket_pesagem": "TCKPV0001",
+    "pedidosagi": "Pedido do sagi",
+    "obspedido": "Pedido de teste da integracao SAGI",
+    "tipoFrete": "C",
+    "pesobruto": "001",
+    "pesoliq": "001",
+    "placa": "xxx",
+    "volume": "001",
+    "especie": "001"
+  },
+  "itens": [
+    {
+      "item": "01",
+      "produtoPai": "",
+      "produto": "PA001",
+      "qtde": 10,
+      "preco_venda": 10,
+      "tes": "501",
+      "tpope": 51,
+      "pedidosagi": "Pedido do sagi",
+      "prodsaginf": "Prod nota fiscal"
+    }
+  ]
+}

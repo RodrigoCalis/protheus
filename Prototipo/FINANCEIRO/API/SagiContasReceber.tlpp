@@ -1,0 +1,388 @@
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+#include "totvs.ch"
+#include "topconn.ch"
+#include "tbiconn.ch"
+#include "protheus.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} PostContasReceber
+Recebe titulos a receber e inclui DIRETO no SE1 (sem fila ZZ0 e sem Job), via ExecAuto FINA040.
+Empresa/filial vem do header tenantID (ex.: "01,0501"), igual a API de vendas.
+
+Aceita 1 titulo (objeto) ou varios (objeto com a lista "titulos"). Cada titulo e processado de
+forma independente: um erro nao desfaz os demais.
+
+Campos do JSON (por titulo):
+  titulo           -> E1_NUM      (obrigatorio)
+  parcela          -> E1_PARCELA  (opcional)
+  prefixo          -> E1_PREFIXO  (opcional)
+  tipo             -> E1_TIPO     (obrigatorio, ex.: "NF")
+  valor            -> E1_VALOR    (obrigatorio, > 0; decimal com ponto)
+  vencimento       -> E1_VENCTO   (obrigatorio; AAAA-MM-DD, DD/MM/AAAA ou AAAAMMDD)
+  vencimento_real  -> E1_VENCREA  (opcional; default = proximo dia util do vencimento)
+  vlrreal          -> E1_VLRREAL  (opcional; default = valor)
+  cnpj             -> busca SA1_CGC e grava E1_CLIENTE/E1_LOJA (obrigatorio)
+  historico        -> E1_HIST     (opcional; truncado no tamanho do campo)
+  origem           -> E1_ORIGEM   (opcional; so e enviado se informado)
+  filial           -> E1_FILIAL   (opcional; se informado deve ser igual a filial do tenantID)
+  filorig          -> E1_FILORIG  (opcional; default = filial corrente)
+  natureza         -> E1_NATUREZ  (opcional; default = A1_NATUREZ do cliente)
+  emissao          -> E1_EMISSAO  (opcional; default = data atual)
+
+Respostas: 201 todos incluidos | 207 parcial | 422 nenhum incluido | 400 payload invalido |
+           401 acesso negado | 500 falha interna
+/*/
+@post( "/WSSAGI/CONTASRECEBER" )
+User Function PostContasReceber()
+	Local jResp   := JsonObject():New() as Json
+	Local jPay    := JsonObject():New() as Json
+	Local aTit    := {} as Array
+	Local aRes    := {} as Array
+	Local jRes
+	Local cBody   := "" as Character
+	Local cTmp
+	Local xRet
+	Local cErro   := "" as Character
+	Local nStatus := 500 as Numeric
+	Local nOk     := 0 as Numeric
+	Local nI      := 0 as Numeric
+	Local oError
+
+	oRest:setKeyHeaderResponse("Content-Type", "application/json; charset=utf-8")
+
+	If !CR_ValidaAcesso()
+		nStatus := 401
+		cErro   := "Acesso nao autorizado"
+	Else
+		Try
+			cBody := oRest:getBodyRequest()
+			// Mesmo tratamento da API de vendas: payload chega em UTF-8, o Protheus grava em cp1252
+			cTmp := DecodeUTF8(cBody)
+			If ValType(cTmp) == "C" .And. !Empty(cTmp)
+				cBody := cTmp
+			EndIf
+
+			If Empty(cBody)
+				nStatus := 400
+				cErro   := "Payload vazio"
+			Else
+				xRet := jPay:FromJson(cBody)
+				If ValType(xRet) == "C"
+					nStatus := 400
+					cErro   := "JSON invalido: " + xRet
+				ElseIf ValType(jPay["titulos"]) == "A"
+					aTit := jPay["titulos"]
+				Else
+					aTit := {jPay}
+				EndIf
+			EndIf
+
+			If nStatus <> 400
+				If Len(aTit) == 0
+					nStatus := 400
+					cErro   := "Nenhum titulo informado"
+				ElseIf Len(aTit) > 100
+					nStatus := 400
+					cErro   := "Limite de 100 titulos por requisicao"
+				EndIf
+			EndIf
+
+			If nStatus <> 400
+				// Threads REST sao reaproveitadas: dDataBase pode estar no dia em que a thread subiu
+				dDataBase := Date()
+
+				For nI := 1 To Len(aTit)
+					jRes := JsonObject():New()
+					jRes["indice"] := nI
+					If ValType(aTit[nI]) <> "J"
+						jRes["ok"]   := .F.
+						jRes["erro"] := "Item " + cValToChar(nI) + " de 'titulos' nao e objeto"
+					ElseIf CR_Processar(aTit[nI], @jRes)
+						nOk++
+					EndIf
+					aAdd(aRes, jRes)
+				Next nI
+
+				If nOk == Len(aTit)
+					nStatus := 201
+				ElseIf nOk > 0
+					nStatus := 207
+				Else
+					nStatus := 422
+				EndIf
+			EndIf
+		Catch oError
+			ConOut("[SagiContasReceber] " + DToC(Date()) + " " + Time() + " erro: " + oError:Description + CRLF + oError:ErrorStack)
+			nStatus := 500
+			cErro   := "Erro interno ao processar a requisicao. Consulte o log do servidor."
+		EndTry
+	EndIf
+
+	If !Empty(cErro)
+		jResp["erro"] := cErro
+	Else
+		jResp["total"]      := Len(aRes)
+		jResp["incluidos"]  := nOk
+		jResp["erros"]      := Len(aRes) - nOk
+		jResp["resultados"] := aRes
+	EndIf
+
+	oRest:setStatusCode(nStatus)
+	oRest:setResponse(jResp:ToJson())
+Return
+
+/*/{Protheus.doc} CR_Processar
+Valida um titulo, resolve o cliente pelo CNPJ e inclui no SE1 via FINA040.
+@param jTit, json, titulo do payload
+@param jRes, json, (referencia) resultado do titulo (ok, recno, erro...)
+@return logical, .T. se o titulo foi incluido
+/*/
+Static Function CR_Processar(jTit as Json, jRes as Json) as Logical
+	Local cPrefixo  := PadR(U_JsonStr(jTit, "prefixo"), TamSX3("E1_PREFIXO")[1]) as Character
+	Local cNum      := PadR(U_JsonStr(jTit, "titulo"), TamSX3("E1_NUM")[1]) as Character
+	Local cParcela  := PadR(U_JsonStr(jTit, "parcela"), TamSX3("E1_PARCELA")[1]) as Character
+	Local cTipo     := PadR(Upper(U_JsonStr(jTit, "tipo")), TamSX3("E1_TIPO")[1]) as Character
+	Local nValor    := Round(U_JsonNum(jTit, "valor"), TamSX3("E1_VALOR")[2]) as Numeric
+	Local nVlrReal  := Round(U_JsonNum(jTit, "vlrreal"), TamSX3("E1_VLRREAL")[2]) as Numeric
+	Local cCnpj     := StrTran(StrTran(StrTran(U_JsonStr(jTit, "cnpj"), ".", ""), "/", ""), "-", "") as Character
+	Local cHist     := U_JsonStr(jTit, "historico") as Character
+	Local cOrigem   := U_JsonStr(jTit, "origem") as Character
+	Local cFilPay   := U_JsonStr(jTit, "filial") as Character
+	Local cFilOrig  := U_JsonStr(jTit, "filorig") as Character
+	Local cNatureza := U_JsonStr(jTit, "natureza") as Character
+	Local dEmissao  := CToD("") as Date
+	Local dVencto   := CToD("") as Date
+	Local dVencRea  := CToD("") as Date
+	Local cCliente  := "" as Character
+	Local cLoja     := "" as Character
+	Local cErro     := "" as Character
+	Local nRecno    := 0 as Numeric
+	Local aCab      := {} as Array
+	Local oError
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+
+	jRes["titulo"]  := AllTrim(cNum)
+	jRes["parcela"] := AllTrim(cParcela)
+	jRes["prefixo"] := AllTrim(cPrefixo)
+	jRes["tipo"]    := AllTrim(cTipo)
+	jRes["ok"]      := .F.
+
+	Try
+		// ---- Validacoes de payload (nada e gravado se alguma falhar) ----
+		If Empty(cNum)
+			cErro := "Tag 'titulo' (E1_NUM) obrigatoria"
+		ElseIf Len(U_JsonStr(jTit, "titulo")) > TamSX3("E1_NUM")[1]
+			cErro := "Titulo '" + U_JsonStr(jTit, "titulo") + "' excede o tamanho do campo E1_NUM (" + cValToChar(TamSX3("E1_NUM")[1]) + ")"
+		ElseIf Empty(cTipo)
+			cErro := "Tag 'tipo' (E1_TIPO) obrigatoria"
+		ElseIf nValor <= 0
+			cErro := "Tag 'valor' (E1_VALOR) obrigatoria e deve ser maior que zero"
+		ElseIf Empty(cCnpj)
+			cErro := "Tag 'cnpj' obrigatoria para localizar o cliente (SA1_CGC)"
+		EndIf
+
+		If Empty(cErro) .And. !Empty(cFilPay) .And. AllTrim(cFilPay) <> AllTrim(xFilial("SE1"))
+			cErro := "Filial do payload '" + cFilPay + "' difere da filial do tenantID '" + AllTrim(xFilial("SE1")) + "'"
+		EndIf
+
+		If Empty(cErro)
+			dVencto := CR_Data(U_JsonStr(jTit, "vencimento"))
+			If Empty(dVencto)
+				cErro := "Tag 'vencimento' (E1_VENCTO) ausente ou com data invalida"
+			EndIf
+		EndIf
+
+		If Empty(cErro)
+			If Empty(U_JsonStr(jTit, "emissao"))
+				dEmissao := dDataBase
+			Else
+				dEmissao := CR_Data(U_JsonStr(jTit, "emissao"))
+				If Empty(dEmissao)
+					cErro := "Tag 'emissao' (E1_EMISSAO) com data invalida"
+				EndIf
+			EndIf
+		EndIf
+
+		If Empty(cErro)
+			If Empty(U_JsonStr(jTit, "vencimento_real"))
+				dVencRea := DataValida(dVencto, .T.)
+			Else
+				dVencRea := CR_Data(U_JsonStr(jTit, "vencimento_real"))
+				If Empty(dVencRea)
+					cErro := "Tag 'vencimento_real' (E1_VENCREA) com data invalida"
+				ElseIf dVencRea < dVencto
+					cErro := "Vencimento real (E1_VENCREA) nao pode ser menor que o vencimento (E1_VENCTO)"
+				EndIf
+			EndIf
+		EndIf
+
+		// ---- Cliente pelo CNPJ (SA1_CGC) ----
+		If Empty(cErro)
+			If !U_CodLojaPorCnpj(jTit, "SA1", "cliente", @cCliente, @cLoja, @cErro)
+				// cErro ja preenchido pela funcao
+			ElseIf Posicione("SA1", 1, xFilial("SA1") + cCliente + cLoja, "A1_MSBLQL") == "1"
+				cErro := "Cliente " + AllTrim(cCliente) + "/" + AllTrim(cLoja) + " (CNPJ " + cCnpj + ") esta bloqueado no SA1"
+			EndIf
+		EndIf
+
+		// Natureza: payload -> cadastro do cliente
+		If Empty(cErro) .And. Empty(cNatureza)
+			cNatureza := Posicione("SA1", 1, xFilial("SA1") + cCliente + cLoja, "A1_NATUREZ")
+			If Empty(cNatureza)
+				cErro := "Natureza nao informada e cliente " + AllTrim(cCliente) + " sem A1_NATUREZ"
+			EndIf
+		EndIf
+
+		// Duplicidade: mesma chave do indice 1 do SE1 (filial+prefixo+num+parcela+tipo)
+		If Empty(cErro)
+			nRecno := CR_Existente(cPrefixo, cNum, cParcela, cTipo)
+			If nRecno > 0
+				cErro := "Duplicado: ja existe o titulo " + AllTrim(cPrefixo) + "/" + AllTrim(cNum) + "/" + ;
+					AllTrim(cParcela) + "/" + AllTrim(cTipo) + " no SE1 (RECNO " + cValToChar(nRecno) + ")"
+			EndIf
+		EndIf
+
+		If !Empty(cErro)
+			jRes["erro"] := cErro
+			Return .F.
+		EndIf
+
+		// ---- Monta o cabecalho do ExecAuto ----
+		If nVlrReal <= 0
+			nVlrReal := nValor
+		EndIf
+		If Empty(cFilOrig)
+			cFilOrig := cFilAnt
+		EndIf
+
+		aAdd(aCab, {"E1_FILIAL" , xFilial("SE1"), Nil})
+		aAdd(aCab, {"E1_PREFIXO", cPrefixo, Nil})
+		aAdd(aCab, {"E1_NUM"    , cNum, Nil})
+		aAdd(aCab, {"E1_PARCELA", cParcela, Nil})
+		aAdd(aCab, {"E1_TIPO"   , cTipo, Nil})
+		aAdd(aCab, {"E1_NATUREZ", PadR(cNatureza, TamSX3("E1_NATUREZ")[1]), Nil})
+		aAdd(aCab, {"E1_CLIENTE", PadR(cCliente, TamSX3("E1_CLIENTE")[1]), Nil})
+		aAdd(aCab, {"E1_LOJA"   , PadR(cLoja, TamSX3("E1_LOJA")[1]), Nil})
+		aAdd(aCab, {"E1_EMISSAO", dEmissao, Nil})
+		aAdd(aCab, {"E1_VENCTO" , dVencto, Nil})
+		aAdd(aCab, {"E1_VENCREA", dVencRea, Nil})
+		aAdd(aCab, {"E1_VALOR"  , nValor, Nil})
+		aAdd(aCab, {"E1_VLRREAL", nVlrReal, Nil})
+		aAdd(aCab, {"E1_MOEDA"  , 1, Nil})
+		aAdd(aCab, {"E1_FILORIG", PadR(cFilOrig, TamSX3("E1_FILORIG")[1]), Nil})
+		If !Empty(cHist)
+			aAdd(aCab, {"E1_HIST", PadR(Left(cHist, TamSX3("E1_HIST")[1]), TamSX3("E1_HIST")[1]), Nil})
+		EndIf
+		// E1_ORIGEM so e enviado se informado: o padrao (FINA040) e o que mantem o titulo
+		// editavel/excluivel pela rotina de Contas a Receber
+		If !Empty(cOrigem)
+			aAdd(aCab, {"E1_ORIGEM", PadR(Left(cOrigem, TamSX3("E1_ORIGEM")[1]), TamSX3("E1_ORIGEM")[1]), Nil})
+		EndIf
+
+		MSExecAuto({|x, y| FINA040(x, y)}, aCab, 3)
+
+		If lMsErroAuto
+			jRes["erro"] := U_ErroExecAuto()
+			Return .F.
+		EndIf
+
+		// Confirma a gravacao e devolve o RECNO
+		nRecno := CR_Existente(cPrefixo, cNum, cParcela, cTipo)
+		If nRecno == 0
+			jRes["erro"] := "FINA040 nao retornou erro, mas o titulo nao foi localizado no SE1"
+			Return .F.
+		EndIf
+
+		jRes["ok"]      := .T.
+		jRes["recno"]   := nRecno
+		jRes["cliente"] := AllTrim(cCliente)
+		jRes["loja"]    := AllTrim(cLoja)
+		jRes["filial"]  := AllTrim(xFilial("SE1"))
+	Catch oError
+		ConOut("[SagiContasReceber] titulo " + AllTrim(cNum) + " erro: " + oError:Description + CRLF + oError:ErrorStack)
+		jRes["ok"]   := .F.
+		jRes["erro"] := "Erro interno ao incluir o titulo: " + oError:Description
+		Return .F.
+	EndTry
+Return .T.
+
+/*/{Protheus.doc} CR_Existente
+RECNO do titulo ja gravado no SE1 (filial corrente) ou 0. Valores vem do JSON externo: sempre via bind.
+/*/
+Static Function CR_Existente(cPrefixo as Character, cNum as Character, cParcela as Character, cTipo as Character) as Numeric
+	Local cQuery := "" as Character
+	Local cAlias := "" as Character
+	Local nRecno := 0 as Numeric
+	Local oStmt  as Object
+
+	cQuery := "SELECT R_E_C_N_O_ REC FROM " + RetSqlName("SE1") + ;
+		" WHERE E1_FILIAL = ? AND E1_PREFIXO = ? AND E1_NUM = ? AND E1_PARCELA = ? AND E1_TIPO = ?" + ;
+		" AND D_E_L_E_T_ = ' '"
+
+	oStmt := FWExecStatement():New(cQuery)
+	oStmt:SetString(1, xFilial("SE1"))
+	oStmt:SetString(2, cPrefixo)
+	oStmt:SetString(3, cNum)
+	oStmt:SetString(4, cParcela)
+	oStmt:SetString(5, cTipo)
+	cAlias := oStmt:OpenAlias()
+
+	If !(cAlias)->(Eof())
+		nRecno := (cAlias)->REC
+	EndIf
+
+	(cAlias)->(DbCloseArea())
+	oStmt:Destroy()
+Return nRecno
+
+/*/{Protheus.doc} CR_Data
+Converte AAAA-MM-DD, DD/MM/AAAA ou AAAAMMDD em data. Retorna data vazia se invalida.
+/*/
+Static Function CR_Data(cTxt as Character) as Date
+	Local cD   := AllTrim(cTxt) as Character
+	Local dRet := CToD("") as Date
+
+	If Empty(cD)
+		Return dRet
+	EndIf
+
+	If At("/", cD) > 0
+		// DD/MM/AAAA
+		If Len(cD) >= 10
+			dRet := StoD(SubStr(cD, 7, 4) + SubStr(cD, 4, 2) + SubStr(cD, 1, 2))
+		EndIf
+	ElseIf At("-", cD) > 0
+		// AAAA-MM-DD (aceita sufixo de hora: AAAA-MM-DDTHH:MM:SS)
+		If Len(cD) >= 10
+			dRet := StoD(StrTran(Left(cD, 10), "-", ""))
+		EndIf
+	ElseIf Len(cD) == 8
+		dRet := StoD(cD)
+	EndIf
+Return dRet
+
+/*/{Protheus.doc} CR_ValidaAcesso
+Sem autenticacao por padrao (igual a API de vendas, decisao D5).
+Se o parametro MV_ZZCRTOK existir com conteudo, o header "x-access-token" passa a ser exigido.
+Esta API GRAVA no financeiro: recomenda-se preencher o parametro.
+/*/
+Static Function CR_ValidaAcesso() as Logical
+	Local cToken := AllTrim(SuperGetMV("MV_ZZCRTOK", .F., "")) as Character
+	Local jHead
+	Local cRecv  := "" as Character
+
+	If Empty(cToken)
+		Return .T.
+	EndIf
+
+	jHead := oRest:getHeaderRequest()
+	If ValType(jHead) == "J"
+		cRecv := IIf(ValType(jHead["x-access-token"]) == "C", jHead["x-access-token"], ;
+				 IIf(ValType(jHead["X-Access-Token"]) == "C", jHead["X-Access-Token"], ""))
+	EndIf
+Return AllTrim(cRecv) == cToken

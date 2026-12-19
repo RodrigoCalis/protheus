@@ -1,0 +1,29 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} GetLogRotAuto
+Funcao para retorno do Log da rotina Automatica quando ocorrer erro na execucao.
+@type function
+@author Cristiano Pedroni
+@since 01/04/2024
+@version 1.0
+@return lRet
+/*/
+
+User Function GetLogRotAuto(aLog)
+
+	Local aArea       := GetArea()
+	Local cErroExAuto := ""
+	Local i
+
+	For i := 1 To Len(aLog)
+		If !Empty(cErroExAuto)
+			cErroExAuto += CRLF
+		EndIf
+		cErroExAuto += aLog[i]
+	Next i
+
+	RestArea(aArea)
+
+Return(cErroExAuto)

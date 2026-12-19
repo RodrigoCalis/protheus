@@ -1,0 +1,119 @@
+#include "totvs.ch"
+#include "fwmvcdef.ch"
+#include "tlpp-core.th"
+
+namespace ecoprimos.sagi.mvc.monitor
+
+/*/{Protheus.doc} ZZ0MON
+Monitor da Integracao SAGI/ECOTEC (tabela ZZ0) - somente consulta + reprocessamento.
+Chamada no menu: ecoprimos.sagi.mvc.monitor.u_ZZ0MON
+@type user function
+@author Gustavo
+@since 06/10/2026
+/*/
+User Function ZZ0MON()
+    Local oBrowse
+
+    aRotina := ecoprimos.sagi.mvc.monitor.u_MenuDef()
+
+    oBrowse := FWMBrowse():New()
+    oBrowse:SetAlias("ZZ0")
+    oBrowse:SetDescription("Monitor Integracao SAGI / ECOTEC")
+    oBrowse:AddLegend("ZZ0_STATUS == 'P'", "YELLOW", "Pendente")
+    oBrowse:AddLegend("ZZ0_STATUS == 'R'", "BLUE"  , "Reprocessar")
+    oBrowse:AddLegend("ZZ0_STATUS == 'I'", "GREEN" , "Integrado")
+    oBrowse:AddLegend("ZZ0_STATUS == 'E'", "RED"   , "Erro")
+    oBrowse:Activate()
+Return
+
+User Function MenuDef()
+    Local aRotina := {}
+
+    ADD OPTION aRotina TITLE "Visualizar"           ACTION "VIEWDEF.ecoprimos.sagi.mvc.monitor.ZZ0MON"   OPERATION 2 ACCESS 0
+    ADD OPTION aRotina TITLE "Reprocessar"          ACTION "ecoprimos.sagi.mvc.monitor.u_ZZ0MREP"        OPERATION 4 ACCESS 0
+    ADD OPTION aRotina TITLE "Processar fila agora" ACTION "ecoprimos.sagi.mvc.monitor.u_ZZ0MPRC"        OPERATION 2 ACCESS 0
+Return aRotina
+
+User Function ModelDef()
+    Local oStruZZ0 := FWFormStruct(1, "ZZ0")
+    Local oModel   := MPFormModel():New("ZZ0MONM")
+
+    oModel:AddFields("ZZ0MASTER", /*cOwner*/, oStruZZ0)
+    oModel:SetPrimaryKey({"ZZ0_FILIAL", "ZZ0_ID"})
+    oModel:SetDescription("Monitor Integracao SAGI / ECOTEC")
+    oModel:GetModel("ZZ0MASTER"):SetDescription("Registro de integracao")
+Return oModel
+
+User Function ViewDef()
+    Local oModel   := FWLoadModel("ecoprimos.sagi.mvc.monitor.ZZ0MON")
+    Local oStruZZ0 := FWFormStruct(2, "ZZ0")
+    Local oView    := FWFormView():New()
+
+    oView:SetModel(oModel)
+    oView:AddField("VIEW_ZZ0", oStruZZ0, "ZZ0MASTER")
+    oView:CreateHorizontalBox("TELA", 100)
+    oView:SetOwnerView("VIEW_ZZ0", "TELA")
+Return oView
+
+/*/{Protheus.doc} ZZ0MREP
+Reprocessar: devolve registro com erro (E) para a fila como R.
+/*/
+User Function ZZ0MREP()
+    Local nRecno := ZZ0->(Recno())
+    Local oFila
+
+    If ZZ0->ZZ0_STATUS <> "E"
+        FWAlertWarning("Somente registros com status Erro podem ser reprocessados.", "Reprocessar")
+        Return
+    EndIf
+
+    If Left(ZZ0->ZZ0_LOGRET, 9) == "Duplicado" .And. ;
+       !FWAlertYesNo("Este registro foi recusado por duplicidade: o pedido ja existe no Protheus. Se o pedido nao for excluido antes, o reprocessamento falhara novamente. Reprocessar mesmo assim?", "Reprocessar")
+        Return
+    EndIf
+
+    If FWAlertYesNo("Confirma o reprocessamento do registro " + AllTrim(ZZ0->ZZ0_DOCTO) + "?", "Reprocessar")
+        //oFila := ecoprimos.sagi.SagiFila():New()
+        oFila := SagiFila():New()
+        If oFila:Reprocessar(nRecno)
+            FWAlertSuccess("Registro devolvido para a fila. Sera processado no proximo ciclo do Job.", "Reprocessar")
+        Else
+            FWAlertError("Nao foi possivel reprocessar (registro em uso ou status alterado).", "Reprocessar")
+        EndIf
+    EndIf
+Return
+
+/*/{Protheus.doc} ZZ0MPRC
+Executa imediatamente (uso em homologacao / suporte): SAGIJOB (fila SAGI), ECOTECJOB
+(importacao API ECOTEC -> ZZ0) e processaEcotec (fila ECOTEC -> PV), nesta ordem.
+/*/
+User Function ZZ0MPRC()
+    Local lSagi   := .F.
+    Local lImp    := .F.
+    Local lEcoPrc := .F.
+    Local aIgnor  := {}
+    Local cIgnor  := ""
+    Local nI      := 0
+
+    If FWAlertYesNo("Processar agora a fila de integracao SAGI e ECOTEC desta filial (inclui importar do ECOTEC)?", "Processar fila")
+        FWMsgRun(, {|| lSagi := U_SAGIJOB(), lImp := U_ECOTECJOB(), lEcoPrc := U_ECOPRCRUN()}, "Integracao SAGI/ECOTEC", "Processando fila...")
+        If lSagi .And. lImp .And. lEcoPrc
+            FWAlertInfo("Processamento concluido. Atualize o browse para ver os status.", "Processar fila")
+        Else
+            If !lSagi
+                aAdd(aIgnor, "SAGIJOB")
+            EndIf
+            If !lImp
+                aAdd(aIgnor, "ECOTECJOB (importacao)")
+            EndIf
+            If !lEcoPrc
+                aAdd(aIgnor, "PRCECOTEC (processamento)")
+            EndIf
+            For nI := 1 To Len(aIgnor)
+                cIgnor += IIf(nI > 1, ", ", "") + aIgnor[nI]
+            Next nI
+            FWAlertWarning("Job ja em execucao (Job/Schedule): " + cIgnor + " - ciclo nao executado. " + ;
+                "Consulte o log do servidor e tente novamente em instantes.", "Processar fila")
+        EndIf
+    EndIf
+Return

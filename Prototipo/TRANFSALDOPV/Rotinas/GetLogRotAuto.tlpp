@@ -1,0 +1,30 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} GetLogRotAuto
+Converte o array de log retornado por GetAutoGRLog() em uma string
+formatada com quebras de linha para exibição ou gravação.
+
+@type user function
+@author Cristiano Pedroni
+@since 01/04/2024
+@version 1.1
+@param aLog, array, Array de mensagens retornado pelo ExecAuto (GetAutoGRLog)
+@return character, Texto consolidado do erro
+/*/
+//-------------------------------------------------------------------
+User Function GetLogRotAuto(aLog as array) as character
+	Local cErroExAuto := "" as character
+	Local nI          := 0 as numeric
+
+	Default aLog := {}
+
+	For nI := 1 To Len(aLog)
+		If !Empty(cErroExAuto)
+			cErroExAuto += CRLF
+		EndIf
+		cErroExAuto += cValToChar(aLog[nI])
+	Next nI
+
+Return cErroExAuto

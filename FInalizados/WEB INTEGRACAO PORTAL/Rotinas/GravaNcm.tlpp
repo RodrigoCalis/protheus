@@ -1,0 +1,36 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} GravaNcm
+Funcao para ExecAuto da rotina EICA130 - Cadastro de NCM (Inclusao).
+@type function
+@author Cristiano Pedroni
+@since 05/04/2024
+@version 1.0
+@return lRet,cErroExAuto
+/*/
+
+User Function GravaNcm(aNcm,nOpc,lRet,cErroExAuto)
+
+	Local aArea            := lj7GetArea({"SYD"})
+	Local aLog             := {}
+
+	Default lRet           := .T.
+	Default cErroExAuto    := ""
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+
+	MSExecAuto({|x,y| EICA130(x, y)}, aNcm, nOpc)
+
+	IF lMsErroAuto
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	EndIF
+
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto)

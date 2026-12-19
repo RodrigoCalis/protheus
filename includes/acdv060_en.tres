@@ -1,0 +1,68 @@
+0001#STR0001#ALL#Select:
+0002#STR0002#ALL#Inflow Invoice
+0003#STR0003#ALL#Production
+0004#STR0004#ALL#Addressing
+0005#STR0005#ALL#Inv. 
+0006#STR0006#ALL#Supp.
+0007#STR0007#ALL#Qtty.
+0008#STR0008#ALL#Document  
+0009#STR0009#ALL#Label
+0010#STR0010#ALL#Product
+0011#STR0011#ALL#Location
+0012#STR0012#ALL#If you quit, you loose the read data. OK to quit?
+0013#STR0013#ALL#ATTENTION
+0014#STR0014#ALL#Invoice not found
+0015#STR0015#ALL#WARNING
+0016#STR0016#ALL#Document not found
+0017#STR0017#ALL#Invalid label.
+0018#STR0018#ALL#Product already read.
+0019#STR0019#ALL#Product already addressed.
+0020#STR0020#ALL#Product not checked
+0021#STR0021#ALL#There is no balance to distribute
+0022#STR0022#ALL#Location not found
+0023#STR0023#ALL#Location locked
+0024#STR0024#ALL#Confirm the location label?
+0025#STR0025#ALL#Please wait...
+0026#STR0026#ALL#Error in distribution process.
+0027#STR0027#ALL#ERROR
+0028#STR0028#ALL#Label
+0029#STR0029#ALL#Product
+0030#STR0030#ALL#Quantity
+0031#STR0031#ALL#CTRL+I Information CTRL+X Reversal CTRL+A Help
+0032#STR0032#ALL#HELP
+0033#STR0033#ALL#Reading Reversal
+0034#STR0034#ALL#Qtty. 
+0035#STR0035#ALL#Label:
+0036#STR0036#ALL#Label not found
+0037#STR0037#ALL#Confirm the LAbel reversal?
+0038#STR0038#ALL#Invalid label
+0039#STR0039#ALL#Lot
+0040#STR0040#ALL#SubLot
+0041#STR0041#ALL#Invalid Lot
+0042#STR0042#ALL#Insufficient Balance
+0043#STR0043#ALL#C.Q. Sending
+0044#STR0044#ALL#Invalid address
+0045#STR0045#ALL#Information
+0046#STR0046#ALL#Reverse
+0047#STR0047#ALL#Invalid label, product belongs to a pallet.
+0048#STR0048#ALL#Invalid label, different warehouse!
+0049#STR0049#ALL#tm in SF5 not found
+0050#STR0050#ALL#Standard location for processing warehouse not entered - MV_LOCPROC
+0051#STR0051#ALL#Traffic light for numseq
+0052#STR0052#ALL#   Please, wait...
+0053#STR0053#ALL#   Preparing
+0054#STR0054#ALL#addressing...
+0055#STR0055#ALL#Series number was already read for this product.
+0056#STR0056#ALL#Without Document
+0057#STR0057#ALL#This series number was already read for this product.
+0058#STR0058#ALL#The invoice: 
+0059#STR0059#ALL#was not checked yet!
+0060#STR0060#ALL#The label is being used by another operator.
+0061#STR0061#ALL#Table
+0062#STR0062#ALL#Order
+0063#STR0063#ALL#Key
+0064#STR0064#ALL#Mandatory index
+0065#STR0065#ALL#Warehouse
+0066#STR0066#ALL#Series
+0067#STR0067#ALL#Warehouse does not exist
+0068#STR0068#ALL# or Label 

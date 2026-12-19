@@ -1,0 +1,115 @@
+#include 'totvs.ch'
+#include 'topconn.ch'
+#include 'tbiconn.ch'
+#include 'protheus.ch'
+#include 'tlpp-core.th'
+#include 'tlpp-rest.th'
+
+/*/{Protheus.doc} SagiPing
+Verificacao de disponibilidade/ambiente da API SAGI.
+/*/
+@get( "/WSSAGI/PING" )
+User Function SagiPing()
+    Local jResp := JsonObject():New() as Json
+
+    jResp["status"]  := "ok"
+    jResp["empresa"] := IIf(Type("cEmpAnt") == "C", cEmpAnt, "")
+    jResp["filial"]  := IIf(Type("cFilAnt") == "C", cFilAnt, "")
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json; charset=utf-8")
+    oRest:setStatusCode(200)
+    oRest:setResponse(jResp:ToJson())
+Return
+
+/*/{Protheus.doc} PostPedidoCompra
+Recebe Ordem de Pesagem do SAGI e enfileira Pedido de Compra (SC7) na ZZ0.
+/*/
+@post( "/WSSAGI/PEDIDOCOMPRA" )
+User Function PostPedidoCompra()
+	Receber("SC7")
+Return
+
+/*/{Protheus.doc} PostPedidoVenda
+Recebe Medicao do SAGI e enfileira Pedido de Venda (SC5) na ZZ0.
+/*/
+@post( "/WSSAGI/PEDIDOVENDA" )
+User Function PostPedidoVenda()
+	Receber("SC5")
+Return
+
+/*/{Protheus.doc} Receber
+Fluxo comum: valida acesso, valida payload, grava ZZ0 e responde.
+A empresa/filial vem do header tenantID (ex.: "01,0501"): o ZZ0 e gravado na filial corrente.
+201 = enfileirado | 400 = payload invalido | 401 = acesso negado | 500 = falha interna
+/*/
+Static Function Receber(cEntida as Character)
+    Local oFila   := SagiFila():New() as Object
+    Local jResp   := JsonObject():New() as Json
+    Local cBody   := "" as Character
+    Local cTmp
+    Local cErro   := "" as Character
+    Local cId     := "" as Character
+    Local nStatus := 500 as Numeric
+    Local jPay
+    Local jCab
+    Local oError
+
+    oRest:setKeyHeaderResponse("Content-Type", "application/json; charset=utf-8")
+
+    If !ValidaAcesso()
+        nStatus := 401
+        cErro   := "Acesso nao autorizado"
+    Else
+        Try
+            cBody := oRest:getBodyRequest()
+            // SAGI envia UTF-8; ZZ0_JSON e os pedidos ficam em cp1252.
+            // Texto ja em cp1252/ASCII invalido como UTF-8 mantem o original.
+            cTmp := DecodeUTF8(cBody)
+            If ValType(cTmp) == "C" .And. !Empty(cTmp)
+                cBody := cTmp
+            EndIf
+            jPay  := U_LerPayload(cBody, @cErro)
+            If ValType(jPay) == "J"
+                // Threads REST sao reaproveitadas: dDataBase pode estar no dia em que a
+                // thread subiu. ZZ0_DTINC deve ser o dia real (spec pede dDataBase).
+                dDataBase := Date()
+                // Empresa/filial definidas pelo header tenantID (ambiente ja preparado pelo REST)
+                jCab := jPay["cabecalho"]
+                cId  := oFila:Enfileirar(cBody, cEntida, "SAGI", ;
+                            FWxFilial("ZZ0"), U_ChaveNegocio(jCab, cEntida))
+                If Empty(cId)
+                    cErro := "Falha ao gravar a fila de integracao (ZZ0)"
+                Else
+                    nStatus := 201
+                EndIf
+            Else
+                nStatus := 400
+            EndIf
+        Catch oError
+            If Select("ZZ0") > 0
+                ZZ0->(MsUnlock())
+            EndIf
+            ConOut("[SagiRest] " + DToC(Date()) + " " + Time() + " erro: " + oError:Description + CRLF + oError:ErrorStack)
+            nStatus := 500
+            cErro   := "Erro interno ao processar a requisicao. Consulte o log do servidor."
+        EndTry
+    EndIf
+
+    If nStatus == 201
+        jResp["id"]       := cId
+        jResp["status"]   := "P"
+        jResp["mensagem"] := "Requisicao recebida e enfileirada"
+    Else
+        jResp["erro"] := cErro
+    EndIf
+
+    oRest:setStatusCode(nStatus)
+    oRest:setResponse(jResp:ToJson())
+Return .T.
+
+/*/{Protheus.doc} ValidaAcesso
+Decisao D5: API sem autenticacao (rede interna/firewall).
+Ponto unico para incluir validacao de token no futuro sem refatorar os endpoints.
+/*/
+Static Function ValidaAcesso()
+Return .T.

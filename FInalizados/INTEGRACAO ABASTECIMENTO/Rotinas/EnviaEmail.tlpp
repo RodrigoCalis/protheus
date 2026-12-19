@@ -1,0 +1,47 @@
+#INCLUDE 'Protheus.ch'
+#INCLUDE 'TopConn.ch'
+
+/*/{Protheus.doc} EnviaEmail
+Funcao para envio de E-Mail (utiliza a Classe IpMailObject).
+@type function
+@author Cristiano Pedroni
+@since 23/12/2023
+@version 1.0
+@return Nil
+/*/
+
+User Function EnviaEmail(cMail,cSubject,cBody,aFile)
+
+	Local oMail      := IpMailObject():newIpMailObject()
+	Local cTo        := ""
+	Local cMsgErro   := ""
+	Local nFile      := 0
+	Local lRet       := .T.
+
+	Default cMail    := ""
+	Default cSubject := "E-mail TReport"
+	Default cBody    := ""
+	Default aFile    := {}
+
+	cTo := cMail
+
+	For nFile := 1 to len(aFile)
+		If !oMail:attachFile(aFile[nFile])
+			lRet := .F.
+			cMsgErro += "Erro ao anexar o arquivo " + aFile[nFile] + CRLF
+			Exit
+		Endif
+	Next nFile
+
+	If lRet
+		If !oMail:send(cTo, cSubject, cBody)
+			lRet := .F.
+			cMsgErro += "Erro ao enviar o e-mail " + CRLF + oMail:getError()
+		EndIf
+	Endif
+
+	If FunName() != "RPC" .and. !lRet
+		MsgAlert(cMsgErro)
+	Endif
+
+Return(lRet)

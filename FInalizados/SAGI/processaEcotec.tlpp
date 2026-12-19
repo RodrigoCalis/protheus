@@ -1,0 +1,513 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "tbiconn.ch"
+
+//using // namespace ecoprimos.sagi
+
+#define TAG_LOG "PRCECOTEC"
+
+/*/{Protheus.doc} PRCECOTEC
+Entrada via MENU: processa a fila ZZ0 de origem ECOTEC da filial corrente (gera os PVs).
+A importacao das medicoes (API ECOTEC -> ZZ0) e feita pelo ECOTECJOB.
+@type user function
+@author Gustavo
+@since 16/10/2026
+/*/
+User Function PRCECOTEC()
+    Local aRes := {} as Array
+
+    If !FWAlertYesNo("Processar agora a fila ECOTEC (ZZ0) da filial " + AllTrim(cFilAnt) + "?", "Processar ECOTEC")
+        Return
+    EndIf
+
+    FWMsgRun(, {|| aRes := RodarCiclo()}, "Integracao ECOTEC", "Processando fila ECOTEC...")
+
+    If Len(aRes) < 4
+        FWAlertError("Processamento ECOTEC nao concluido. Consulte o log do servidor.", "Processar ECOTEC")
+    ElseIf aRes[1]
+        FWAlertInfo("Processamento concluido." + CRLF + ;
+            "Lidos: " + cValToChar(aRes[2]) + " | Integrados: " + cValToChar(aRes[3]) + ;
+            " | Erros: " + cValToChar(aRes[4]) + CRLF + ;
+            "Consulte o Monitor (ZZ0MON) para o detalhe de cada registro.", "Processar ECOTEC")
+    Else
+        FWAlertWarning("Processamento ECOTEC ja em execucao (Job/Schedule) nesta filial - ciclo nao executado. " + ;
+            "Tente novamente em instantes.", "Processar ECOTEC")
+    EndIf
+Return
+
+/*/{Protheus.doc} JPRCECOTEC
+Entrada para execucao via Job (StartJob / [OnStart] do appserver.ini).
+Prepara o ambiente, processa a fila ZZ0 de origem ECOTEC e encerra o ambiente.
+@type user function
+@author Gustavo
+@since 16/10/2026
+@param cEmpX, character, empresa (obrigatoria)
+@param cFilX, character, filial (obrigatoria)
+@example appserver.ini: [PRCECOTEC_01] / Main=U_JPRCECOTEC / Environment=<env> / nParms=2 / Parm1=01 / Parm2=0101
+/*/
+User Function JPRCECOTEC(cEmpX as Character, cFilX as Character)
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} SPRCECOTEC
+Entrada para execucao via Schedule do Protheus.
+O Schedule passa em aEmpFil a empresa/filial do agendamento: {cEmpresa, cFilial, ...}.
+@type user function
+@author Gustavo
+@since 16/10/2026
+@param aEmpFil, array, {cEmpresa, cFilial} recebido do Schedule
+/*/
+User Function SPRCECOTEC(aEmpFil as Array)
+    Local cEmpX := "" as Character
+    Local cFilX := "" as Character
+
+    If ValType(aEmpFil) == "A"
+        If Len(aEmpFil) >= 1 .And. ValType(aEmpFil[1]) == "C"
+            cEmpX := aEmpFil[1]
+        EndIf
+        If Len(aEmpFil) >= 2 .And. ValType(aEmpFil[2]) == "C"
+            cFilX := aEmpFil[2]
+        EndIf
+    EndIf
+
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} ECOPRCRUN
+Execucao do processamento com o ambiente JA preparado e sem interface
+(Monitor ZZ0MON "Processar fila agora" / suite de testes).
+@type user function
+@author Gustavo
+@since 16/10/2026
+@return logical, .T. se o ciclo foi executado
+/*/
+User Function ECOPRCRUN() as Logical
+Return RodarCiclo()[1]
+
+/*/{Protheus.doc} ExecutarJob
+Prepara o ambiente (PREPARE ENVIRONMENT), processa e encerra (RESET ENVIRONMENT).
+Empresa e filial sao obrigatorias (configuradas em cada Job/agendamento).
+/*/
+Static Function ExecutarJob(cEmpX as Character, cFilX as Character)
+    If Empty(cEmpX) .Or. Empty(cFilX)
+        LogJob("Empresa/Filial nao informadas nos parametros do Job/Schedule - job abortado")
+        Return
+    EndIf
+
+    PREPARE ENVIRONMENT EMPRESA cEmpX FILIAL cFilX MODULO "FAT"
+    LogJob("Ambiente preparado - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+
+    RodarCiclo()
+
+    LogJob("Encerrando ambiente - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+    RESET ENVIRONMENT
+
+    DelClassIntf()
+Return
+
+/*/{Protheus.doc} RodarCiclo
+Executa ExecutarCiclo sob semaforo por empresa+filial (menu, Job e Schedule nao processam
+a mesma fila ao mesmo tempo).
+@return array, {lExecutou, nLidos, nIntegrados, nErros}
+/*/
+Static Function RodarCiclo() as Array
+    Local cLock := "PRCECOTEC" + cEmpAnt + cFilAnt as Character
+    Local aRes  := {.F., 0, 0, 0} as Array
+
+    If !LockByName(cLock /*cName*/, .T. /*lEmpresa*/, .T. /*lFilial*/)
+        LogJob("Processamento ECOTEC ja em execucao - ciclo ignorado")
+    Else
+        aRes := ExecutarCiclo()
+        UnLockByName(cLock /*cName*/, .T. /*lEmpresa*/, .T. /*lFilial*/)
+    EndIf
+Return aRes
+
+/*/{Protheus.doc} ExecutarCiclo
+Le a fila ZZ0 (P/R) de origem ECOTEC da filial corrente e processa cada registro.
+@return array, {.T., nLidos, nIntegrados, nErros}
+/*/
+Static Function ExecutarCiclo() as Array
+    Local oProc   := SagiProcFila():New(TAG_LOG) as Object
+    Local aRecnos := {} as Array
+    Local aTot    := {0, 0} as Array   // {integrados, erros}
+    Local nI      := 0 as Numeric
+
+    aRecnos := oProc:LerFila("ECOTEC")
+
+    For nI := 1 To Len(aRecnos)
+        ProcessarRegistro(aRecnos[nI], aTot)
+    Next nI
+
+    LogJob("Ciclo concluido - fila ECOTEC lidos: " + cValToChar(Len(aRecnos)) + ;
+        " | integrados: " + cValToChar(aTot[1]) + ;
+        " | erros: " + cValToChar(aTot[2]))
+Return {.T., Len(aRecnos), aTot[1], aTot[2]}
+
+/*/{Protheus.doc} ProcessarRegistro
+Processa um registro ECOTEC da fila de forma isolada (erro em um registro nao derruba o lote),
+conforme o tipo definido em Z5_MODNF (ver ProcessarPorModelo).
+@param nRecno, numeric, recno da ZZ0
+@param aTot, array, totalizador {integrados, erros} (atualizado por referencia)
+/*/
+Static Function ProcessarRegistro(nRecno as Numeric, aTot as Array)
+    Local oFila   := SagiFila():New() as Object
+    Local cErro   := "" as Character
+    Local cMsg    := "" as Character
+    Local lOk     := .F. as Logical
+    Local nSX8Ini := 0 as Numeric
+    Local nModBkp := nModulo as Numeric
+    Local oError
+
+    DbSelectArea("ZZ0")
+    ZZ0->(DbGoTo(nRecno))
+    If ZZ0->(Eof()) .Or. !(ZZ0->ZZ0_STATUS $ "PR") .Or. !ZZ0->(SimpleLock())
+        Return
+    EndIf
+    // reconfere o status sob lock (pode ter mudado entre a leitura e o lock)
+    If !(ZZ0->ZZ0_STATUS $ "PR")
+        ZZ0->(MsUnlock())
+        Return
+    EndIf
+    nSX8Ini := GetSX8Len()
+
+    Try
+        lOk := ProcessarPorModelo(ZZ0->ZZ0_JSON, @cMsg, @cErro)
+    Catch oError
+        lOk   := .F.
+        cErro := "Erro inesperado: " + oError:Description
+        If InTransact()
+            DisarmTransaction()
+        EndIf
+        While GetSX8Len() > nSX8Ini
+            RollBackSX8()
+        EndDo
+    EndTry
+
+    nModulo := nModBkp
+
+    If !lOk .And. Empty(cErro)
+        cErro := "Falha no processamento do registro ECOTEC sem mensagem de erro"
+    EndIf
+
+    If lOk
+        If !oFila:Sucesso(nRecno, cMsg)
+            LogJob("Falha ao atualizar ZZ0 recno " + cValToChar(nRecno) + " - status nao gravado: " + cMsg)
+        EndIf
+        aTot[1]++
+    Else
+        If !oFila:Erro(nRecno, cErro)
+            LogJob("Falha ao atualizar ZZ0 recno " + cValToChar(nRecno) + " - status nao gravado: " + cErro)
+        EndIf
+        aTot[2]++
+    EndIf
+
+    ZZ0->(DbGoTo(nRecno))
+    ZZ0->(MsUnlock())
+Return
+
+/*/{Protheus.doc} ProcessarPorModelo
+Le o JSON do registro e direciona o processamento conforme Z5_MODNF. Novo tipo: incluir um Case
+chamando a rotina do tipo e informar a entidade em EcotecClient:Entidade.
+@param cJson, character, conteudo de ZZ0_JSON
+@param cMsg, character, (referencia) mensagem de sucesso
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .T. se o registro foi processado com sucesso
+/*/
+Static Function ProcessarPorModelo(cJson as Character, cMsg as Character, cErro as Character) as Logical
+    Local oEco   := EcotecClient():New() as Object
+    Local jPed   := JsonObject():New() as Json
+    Local cModNf := "" as Character
+    Local lOk    := .F. as Logical
+    Local xRet   as Variant
+
+    If Empty(cJson)
+        cErro := "Payload vazio"
+        Return .F.
+    EndIf
+
+    xRet := jPed:FromJson(cJson)
+    If ValType(xRet) == "C"
+        cErro := "JSON invalido: " + xRet
+        Return .F.
+    EndIf
+
+    cModNf := oEco:ModeloNF(jPed)
+
+    Do Case
+        Case cModNf == "NFS"
+            lOk := GerarPedidoVenda(jPed, cModNf, @cMsg, @cErro)
+        Case Empty(cModNf)
+            cErro := "Z5_MODNF nao informado: tipo de processamento nao definido"
+        OtherWise
+            cErro := "Z5_MODNF '" + cModNf + "' sem processamento implementado"
+    EndCase
+Return lOk
+
+/*/{Protheus.doc} GerarPedidoVenda
+Processamento do tipo NFS: converte o PEDIDO ECOTEC no layout de PV e gera o pedido via
+SagiPedVenda (MATA410), na filial corrente (sem troca de filial).
+@param jPed, json, PEDIDO ECOTEC
+@param cModNf, character, modelo da NF (Z5_MODNF)
+@param cMsg, character, (referencia) mensagem de sucesso
+@param cErro, character, (referencia) mensagem de erro
+@return logical, .T. se o pedido foi gerado
+/*/
+Static Function GerarPedidoVenda(jPed as Json, cModNf as Character, cMsg as Character, cErro as Character) as Logical
+    Local lOk := .F. as Logical
+    Local jPay
+    Local oPed
+
+    If AllTrim(ZZ0->ZZ0_ENTIDA) <> "SC5"
+        cErro := "Entidade nao suportada para Z5_MODNF " + cModNf + ": " + AllTrim(ZZ0->ZZ0_ENTIDA)
+        Return .F.
+    EndIf
+
+    jPay := MontarPayload(jPed, cModNf, @cErro)
+    If !Empty(cErro)
+        Return .F.
+    EndIf
+
+    oPed    := SagiPedVenda():New()
+    nModulo := 5   // SIGAFAT (MATA410 depende de nModulo)
+    lOk     := oPed:Gerar(jPay)
+    If lOk
+        cMsg := "Sucesso: Pedido SC5 " + oPed:GetNumero() + " gerado"
+    Else
+        cErro := oPed:GetErro()
+    EndIf
+Return lOk
+
+/*/{Protheus.doc} MontarPayload
+Converte um PEDIDO ECOTEC no layout de PV usado pelo SagiPedVenda
+({"cabecalho":{...},"itens":[...]}), validando o que o ExecAuto nao valida bem:
+aprovacao, medicao, filial, cliente (SA1 pelo CNPJ), contrato, condicao de pagamento, produto e TES.
+@param jPed, json, PEDIDO ECOTEC
+@param cModNf, character, modelo da NF (Z5_MODNF), gravado em C6_ZMODNF em todos os itens
+@param cErro, character, (referencia) mensagem de erro
+@return json, payload no layout PV ou Nil em erro
+/*/
+Static Function MontarPayload(jPed as Json, cModNf as Character, cErro as Character)
+    Local oEco    := EcotecClient():New() as Object
+    Local oCfg    := SagiConfig():New() as Object
+    Local jPay    := JsonObject():New() as Json
+    Local jCab    := JsonObject():New() as Json
+    Local aItens  := {} as Array
+    Local cFilEco := "" as Character
+    Local cFilDes := "" as Character
+    Local cCond   := "" as Character
+    Local cNatur  := "" as Character
+
+    cErro := ""
+    If ValType(jPed["ITEM"]) <> "A" .Or. Len(jPed["ITEM"]) == 0
+        cErro := "Estrutura invalida: no 'ITEM' ausente ou vazio"
+        Return Nil
+    EndIf
+
+    If Empty(oEco:Medicao(jPed))
+        cErro := "Pedido ECOTEC sem Z5_MEDICAO: sem chave de duplicidade, nao processado (evita PV em duplicidade)"
+        Return Nil
+    EndIf
+
+    If !oEco:Aprovada(jPed)
+        cErro := "Medicao ECOTEC " + oEco:Medicao(jPed) + " nao aprovada (Z5_APROVADA)"
+        Return Nil
+    EndIf
+
+    // sem troca de filial: o pedido so pode ser gerado na filial corrente
+    cFilEco := U_JsonStr(jPed, "Z5_FILIAL")
+    cFilDes := oCfg:FilialEcotec(cFilEco)
+    If Empty(cFilDes)
+        cErro := "Filial ECOTEC '" + cFilEco + "' nao existe no Protheus nem possui De/Para na ZZ3"
+        Return Nil
+    EndIf
+    If !(AllTrim(cFilDes) == AllTrim(cFilAnt))
+        cErro := "Filial Protheus '" + AllTrim(cFilDes) + "' da medicao diferente da filial em processamento '" + ;
+                 AllTrim(cFilAnt) + "'"
+        Return Nil
+    EndIf
+
+    If !PosicionarCliente(jPed, @cErro)
+        Return Nil
+    EndIf
+
+    cCond := AllTrim(SA1->A1_COND)
+    If Empty(cCond)
+        cCond := oCfg:EcotecCondPag()
+    EndIf
+    If Empty(cCond)
+        cErro := "Condicao de pagamento nao definida (A1_COND do cliente " + AllTrim(SA1->A1_COD) + "/" + ;
+                 AllTrim(SA1->A1_LOJA) + " e MV_ZZECCND vazios)"
+        Return Nil
+    EndIf
+
+    cNatur := AllTrim(SA1->A1_NATUREZ)
+    If Empty(cNatur)
+        cNatur := oCfg:EcotecNatureza()
+    EndIf
+
+    jCab["cliente"]            := AllTrim(SA1->A1_COD)
+    jCab["loja"]               := AllTrim(SA1->A1_LOJA)
+    jCab["condicao_pagamento"] := cCond
+    jCab["natureza"]           := cNatur
+    // Z5_TIPO em branco: o SagiPedVenda assume N
+    jCab["tipo"]               := U_JsonStr(jPed, "Z5_TIPO")
+    jCab["integra_balanca"]    := "N"
+    jCab["contrato"]           := oEco:Contrato(jPed)
+    jCab["medicao"]            := oEco:Medicao(jPed)
+    jCab["Z5_OBSMEDIC"]        := U_JsonStr(jPed, "Z5_OBSMEDIC")
+
+    // lista de contratos maior que o campo: erro em vez de gravar a lista cortada
+    If Len(jCab["contrato"]) > GetSX3Cache("C5_ZZCONT", "X3_TAMANHO")
+        cErro := "Contrato(s) '" + jCab["contrato"] + "' excede(m) o tamanho do campo C5_ZZCONT (" + ;
+                 cValToChar(GetSX3Cache("C5_ZZCONT", "X3_TAMANHO")) + ")"
+        Return Nil
+    EndIf
+
+    // campos SAGI opcionais informados no nivel da medicao valem para todos os itens (fallback)
+    CopiarCamposSagi(jPed, jCab)
+
+    aItens := MontarItens(jPed["ITEM"], jCab["contrato"], cModNf, oCfg, @cErro)
+    If !Empty(cErro)
+        Return Nil
+    EndIf
+
+    jPay["cabecalho"] := jCab
+    jPay["itens"]     := aItens
+Return jPay
+
+/*/{Protheus.doc} PosicionarCliente
+Posiciona o SA1 pelo CNPJ da medicao (Z5_CNPJ, indice 3 A1_FILIAL+A1_CGC). Sem CNPJ, usa o
+codigo Z5_CLIENTE (indice 1, primeira loja). CNPJ informado e nao encontrado e erro (nao cai
+para o codigo, que pode ser o codigo interno do ECOTEC).
+@return logical, .T. se o cliente foi posicionado
+/*/
+Static Function PosicionarCliente(jPed as Json, cErro as Character) as Logical
+    Local cCnpj := U_JsonStr(jPed, "Z5_CNPJ") as Character
+    Local cCod  := U_JsonStr(jPed, "Z5_CLIENTE") as Character
+
+    cCnpj := StrTran(StrTran(StrTran(cCnpj, ".", ""), "/", ""), "-", "")
+
+    DbSelectArea("SA1")
+    If !Empty(cCnpj)
+        SA1->(DbSetOrder(3))
+        If Len(cCnpj) <= TamSX3("A1_CGC")[1] .And. SA1->(DbSeek(xFilial("SA1") + PadR(cCnpj, TamSX3("A1_CGC")[1])))
+            Return .T.
+        EndIf
+        cErro := "Cliente com CNPJ " + cCnpj + " (" + U_JsonStr(jPed, "Z5_RAZAO") + ") nao cadastrado no SA1"
+        Return .F.
+    EndIf
+
+    If !Empty(cCod) .And. Len(cCod) <= TamSX3("A1_COD")[1]
+        SA1->(DbSetOrder(1))
+        If SA1->(DbSeek(xFilial("SA1") + PadR(cCod, TamSX3("A1_COD")[1])))
+            Return .T.
+        EndIf
+    EndIf
+    cErro := "Cliente ECOTEC sem CNPJ e codigo '" + cCod + "' nao cadastrado no SA1"
+Return .F.
+
+/*/{Protheus.doc} MontarItens
+Converte os itens ECOTEC (Z6_*) no layout de item do PV.
+Quantidade (C6_QTDVEN) = Z6_QTDCOB; preco (C6_PRCVEN) = Z6_PRCUNIT.
+TES: MV_ZZECTES -> B1_TS do produto.
+Modelo da NF: Z5_MODNF do cabecalho -> "modelo_nf" (C6_ZMODNF).
+Opcional: Z6_DESCRI -> "descricao" (C6_ZDESPRO).
+@return array, itens no layout PV (vazio em erro, ver cErro)
+/*/
+Static Function MontarItens(aItEco as Array, cContrato as Character, cModNf as Character, oCfg as Object, cErro as Character) as Array
+    Local aItens  := {} as Array
+    Local nI      := 0 as Numeric
+    Local nQtd    := 0 as Numeric
+    Local nPrc    := 0 as Numeric
+    Local cProd   := "" as Character
+    Local cTes    := "" as Character
+    Local cCont   := "" as Character
+    Local jIt
+    Local jItPV
+
+    DbSelectArea("SB1")
+    SB1->(DbSetOrder(1))
+
+    For nI := 1 To Len(aItEco)
+        jIt := aItEco[nI]
+        If ValType(jIt) <> "J"
+            cErro := "Estrutura invalida: item " + cValToChar(nI) + " de 'ITEM' nao e objeto"
+            Return {}
+        EndIf
+
+        // um PV por medicao: C5_ZZCONT guarda um unico conteudo (contrato ou lista "7781, 8377")
+        cCont := U_JsonStr(jIt, "Z6_CONTRATO")
+        If !Empty(cCont) .And. !(cCont == cContrato)
+            cErro := "Medicao com itens de contratos diferentes (" + cContrato + " / " + cCont + "): nao suportado em um unico PV"
+            Return {}
+        EndIf
+
+        cProd := U_JsonStr(jIt, "Z6_PRODUTO")
+        If Empty(cProd) .Or. Len(cProd) > TamSX3("B1_COD")[1] .Or. ;
+           !SB1->(DbSeek(xFilial("SB1") + PadR(cProd, TamSX3("B1_COD")[1])))
+            cErro := "Produto '" + cProd + "' (item " + U_JsonStr(jIt, "Z6_ITEM") + ") nao cadastrado no SB1"
+            Return {}
+        EndIf
+
+        cTes := oCfg:EcotecTes()
+        If Empty(cTes)
+            cTes := AllTrim(SB1->B1_TS)
+        EndIf
+        If Empty(cTes)
+            cErro := "TES nao definida para o produto " + cProd + " (MV_ZZECTES e B1_TS vazios)"
+            Return {}
+        EndIf
+
+        nQtd := U_JsonNum(jIt, "Z6_QTDCOB")
+        nPrc := U_JsonNum(jIt, "Z6_PRCUNIT")
+        If nQtd <= 0
+            cErro := "Quantidade cobrada (Z6_QTDCOB) invalida no item " + U_JsonStr(jIt, "Z6_ITEM")
+            Return {}
+        EndIf
+
+        If nPrc <= 0
+            cErro := "Preco unitario (Z6_PRCUNIT) invalido no item " + U_JsonStr(jIt, "Z6_ITEM")
+            Return {}
+        EndIf
+
+        jItPV := JsonObject():New()
+        jItPV["item"]        := U_JsonStr(jIt, "Z6_ITEM")
+        jItPV["produto"]     := cProd
+        jItPV["qtde"]        := nQtd
+        jItPV["preco_venda"] := nPrc
+        jItPV["tes"]         := cTes
+        jItPV["modelo_nf"]   := cModNf
+        // opcional: descricao do produto (C6_ZDESPRO no SagiPedVenda)
+        If !Empty(U_JsonStr(jIt, "Z6_DESCRI"))
+            jItPV["descricao"] := U_JsonStr(jIt, "Z6_DESCRI")
+        EndIf
+        CopiarCamposSagi(jIt, jItPV)
+        aAdd(aItens, jItPV)
+    Next nI
+Return aItens
+
+/*/{Protheus.doc} CopiarCamposSagi
+Repassa do JSON ECOTEC para o layout PV as chaves opcionais TIPO_PRO, CODSAGI e PRODSAGI,
+somente quando informadas (gravadas em C6_ZTPPROD/C6_ZCODSAG/C6_ZPDSAGI pelo SagiPedVenda).
+@param jOrig, json, objeto ECOTEC (medicao ou item)
+@param jDest, json, objeto no layout PV (cabecalho ou item)
+/*/
+Static Function CopiarCamposSagi(jOrig as Json, jDest as Json)
+    Local aChaves := {"TIPO_PRO", "CODSAGI", "PRODSAGI"} as Array
+    Local cValor  := "" as Character
+    Local nI      := 0 as Numeric
+
+    For nI := 1 To Len(aChaves)
+        cValor := U_JsonStr(jOrig, aChaves[nI])
+        If !Empty(cValor)
+            jDest[aChaves[nI]] := cValor
+        EndIf
+    Next nI
+Return
+
+/*/{Protheus.doc} LogJob
+Log no console do AppServer (nome LogJob para nao colidir com a funcao nativa Log()).
+/*/
+Static Function LogJob(cMsg as Character)
+    ConOut("[" + TAG_LOG + "] " + DToC(Date()) + " " + Time() + " " + cMsg)
+Return

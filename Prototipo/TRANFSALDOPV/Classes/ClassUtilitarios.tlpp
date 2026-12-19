@@ -1,0 +1,371 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+namespace custom.utilitarios
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} ClassUtilitarios
+Classe genérica de utilitários estáticos para reutilização em projetos
+Protheus (saldos SB2/SB8/SBF, criação de SB2 e envio de e-mail).
+
+@type class
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 2.0
+/*/
+//-------------------------------------------------------------------
+Class ClassUtilitarios
+
+	Public Method New() as object
+	Public Method GetSaldoSB2(cProduto as character, cLocal as character, dDataRef as date, cFilRef as character) as array
+	Public Method GetSaldoSB8(cProduto as character, cLocal as character, cLoteCtl as character, lConsVenc as logical, cFilRef as character) as array
+	Public Method GetSaldoSBF(cProduto as character, cLocal as character, cEndereco as character, cLoteCtl as character, nQtde as numeric, cFilRef as character) as array
+	Public Method AtualizaSB2(xProdutos, cLocal as character) as array
+	Public Method EnviaEmail(cMail as character, cSubject as character, cBody as character, aFile as array, lExibeMsg as logical) as array
+
+EndClass
+
+Method New() as object Class ClassUtilitarios
+Return Self
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} GetSaldoSB2
+Retorna o array de saldos em estoque da função padrão CalcEst (SB2).
+
+@type method
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 2.0
+@param cProduto, character, Código do produto (SB1)
+@param cLocal, character, Código do armazém (SB2)
+@param dDataRef, date, Data de referência (padrão: dDataBase + 1)
+@param cFilRef, character, Filial de referência (padrão: cFilAnt)
+@return array, Retorno da função CalcEst ({nQuant, nCusto1, ...})
+/*/
+//-------------------------------------------------------------------
+Method GetSaldoSB2(cProduto as character, cLocal as character, dDataRef as date, cFilRef as character) as array Class ClassUtilitarios
+	Local aSaldo  := {} as array
+	Local nTamCod := TamSX3("B1_COD")[1] as numeric
+	Local nTamLoc := TamSX3("B2_LOCAL")[1] as numeric
+
+	Default cProduto := ""
+	Default cLocal   := ""
+	Default dDataRef := dDataBase + 1
+	Default cFilRef  := cFilAnt
+
+	If !Empty(cProduto) .And. !Empty(cLocal)
+		aSaldo := CalcEst(PadR(cProduto, nTamCod), PadR(cLocal, nTamLoc), dDataRef, cFilRef)
+	EndIf
+
+Return aSaldo
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} GetSaldoSB8
+Retorna os lotes com saldo disponível na tabela SB8
+(SUM(B8_SALDO - B8_EMPENHO) > 0), ordenados por data de validade (FEFO).
+
+@type method
+@author Cristiano Pedroni
+@since 18/12/2026
+@version 2.0
+@param cProduto, character, Código do produto (SB1)
+@param cLocal, character, Código do armazém (SB8)
+@param cLoteCtl, character, Número do lote específico para filtro (opcional)
+@param lConsVenc, logical, Considera lotes vencidos (padrão: .F.)
+@param cFilRef, character, Filial de referência (padrão: xFilial("SB8"))
+@return array, Lista de lotes com saldo:
+       {{cLote, cSubLote, dValidade, nSaldo}, ...}
+/*/
+//-------------------------------------------------------------------
+Method GetSaldoSB8(cProduto as character, cLocal as character, cLoteCtl as character, lConsVenc as logical, cFilRef as character) as array Class ClassUtilitarios
+	Local aArea   := lj7GetArea({"SB8"}) as array
+	Local aLotes  := {} as array
+	Local cAlias  := GetNextAlias() as character
+	Local cQuery  := "" as character
+	Local nTamCod := TamSX3("B8_PRODUTO")[1] as numeric
+	Local nTamLoc := TamSX3("B8_LOCAL")[1] as numeric
+	Local nTamLot := TamSX3("B8_LOTECTL")[1] as numeric
+
+	Default cProduto  := ""
+	Default cLocal    := ""
+	Default cLoteCtl  := ""
+	Default lConsVenc := .F.
+	Default cFilRef   := xFilial("SB8")
+
+	If Empty(cProduto) .Or. Empty(cLocal)
+		lj7RestArea(aArea)
+		Return aLotes
+	EndIf
+
+	cProduto := PadR(cProduto, nTamCod)
+	cLocal   := PadR(cLocal, nTamLoc)
+
+	cQuery := " SELECT B8_LOTECTL AS LOTE, "
+	cQuery += "        B8_NUMLOTE AS SUBLOTE, "
+	cQuery += "        B8_DTVALID AS VALIDADE, "
+	cQuery += "        SUM(B8_SALDO - B8_EMPENHO) AS SALDO "
+	cQuery += " FROM " + RetSqlName("SB8") + " SB8 "
+	cQuery += " WHERE B8_FILIAL  = '" + cFilRef + "' "
+	cQuery += "   AND B8_PRODUTO = '" + cProduto + "' "
+	cQuery += "   AND B8_LOCAL   = '" + cLocal + "' "
+
+	If !Empty(cLoteCtl)
+		cQuery += "   AND B8_LOTECTL = '" + PadR(cLoteCtl, nTamLot) + "' "
+	EndIf
+
+	If !lConsVenc
+		cQuery += "   AND (B8_DTVALID = ' ' OR B8_DTVALID >= '" + DToS(dDataBase) + "') "
+	EndIf
+
+	cQuery += "   AND SB8.D_E_L_E_T_ = ' ' "
+	cQuery += " GROUP BY B8_LOTECTL, B8_NUMLOTE, B8_DTVALID "
+	cQuery += " HAVING SUM(B8_SALDO - B8_EMPENHO) > 0 "
+	cQuery += " ORDER BY B8_DTVALID, B8_LOTECTL, B8_NUMLOTE "
+
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,, cQuery), cAlias, .F., .T.)
+
+	While !(cAlias)->(Eof())
+		aAdd(aLotes, { ;
+			AllTrim((cAlias)->LOTE), ;       // 1 - Lote
+			AllTrim((cAlias)->SUBLOTE), ;    // 2 - Sublote
+			SToD((cAlias)->VALIDADE), ;      // 3 - Data de Validade
+			(cAlias)->SALDO ;                // 4 - Saldo Disponível
+		})
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+	lj7RestArea(aArea)
+
+Return aLotes
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} GetSaldoSBF
+Retorna os endereços com saldo disponível na tabela SBF
+((BF_QUANT - BF_EMPENHO) > 0), ordenados por prioridade da SBE (BE_PRIOR).
+Se nQtde > 0, realiza o rateio até atender a quantidade solicitada.
+
+@type method
+@author Cristiano Pedroni
+@since 18/12/2026
+@version 2.0
+@param cProduto, character, Código do produto (SB1)
+@param cLocal, character, Código do armazém (SBF)
+@param cEndereco, character, Endereço específico para filtro (opcional)
+@param cLoteCtl, character, Lote específico para filtro (opcional)
+@param nQtde, numeric, Quantidade desejada para rateio (0 = retorna todos os saldos)
+@param cFilRef, character, Filial de referência (padrão: xFilial("SBF"))
+@return array, Lista de endereços com saldo/rateio:
+       {{cLote, cEndereco, nQtdSaldo, cArmazem, cPrioridade}, ...}
+/*/
+//-------------------------------------------------------------------
+Method GetSaldoSBF(cProduto as character, cLocal as character, cEndereco as character, cLoteCtl as character, nQtde as numeric, cFilRef as character) as array Class ClassUtilitarios
+	Local aArea     := lj7GetArea({"SBF", "SBE"}) as array
+	Local aEnderecos := {} as array
+	Local cAlias    := GetNextAlias() as character
+	Local cQuery    := "" as character
+	Local nTamCod   := TamSX3("BF_PRODUTO")[1] as numeric
+	Local nTamLoc   := TamSX3("BF_LOCAL")[1] as numeric
+	Local nTamEnd   := TamSX3("BF_LOCALIZ")[1] as numeric
+	Local nTamLot   := TamSX3("BF_LOTECTL")[1] as numeric
+	Local nQtdRest  := 0 as numeric
+	Local nQtdLib   := 0 as numeric
+	Local lRateia   := .F. as logical
+
+	Default cProduto  := ""
+	Default cLocal    := ""
+	Default cEndereco := ""
+	Default cLoteCtl  := ""
+	Default nQtde     := 0
+	Default cFilRef   := xFilial("SBF")
+
+	If Empty(cProduto) .Or. Empty(cLocal)
+		lj7RestArea(aArea)
+		Return aEnderecos
+	EndIf
+
+	cProduto := PadR(cProduto, nTamCod)
+	cLocal   := PadR(cLocal, nTamLoc)
+	lRateia  := (nQtde > 0)
+	nQtdRest := nQtde
+
+	cQuery := " SELECT BF.BF_PRODUTO AS PRODUTO, "
+	cQuery += "        BF.BF_LOCAL   AS ARMAZEM, "
+	cQuery += "        BF.BF_LOCALIZ AS ENDERECO, "
+	cQuery += "        BF.BF_LOTECTL AS LOTE, "
+	cQuery += "        (BF.BF_QUANT - BF.BF_EMPENHO) AS SALDO, "
+	cQuery += "        BE.BE_PRIOR   AS PRIORIDADE "
+	cQuery += " FROM " + RetSqlName("SBF") + " BF "
+	cQuery += " INNER JOIN " + RetSqlName("SBE") + " BE "
+	cQuery += "    ON BE.BE_FILIAL  = BF.BF_FILIAL "
+	cQuery += "   AND BE.BE_LOCAL   = BF.BF_LOCAL "
+	cQuery += "   AND BE.BE_LOCALIZ = BF.BF_LOCALIZ "
+	cQuery += "   AND BE.D_E_L_E_T_ = ' ' "
+	cQuery += " WHERE BF.BF_FILIAL  = '" + cFilRef + "' "
+	cQuery += "   AND BF.BF_PRODUTO = '" + cProduto + "' "
+	cQuery += "   AND BF.BF_LOCAL   = '" + cLocal + "' "
+	cQuery += "   AND (BF.BF_QUANT - BF.BF_EMPENHO) > 0 "
+
+	If !Empty(cEndereco)
+		cQuery += "   AND BF.BF_LOCALIZ = '" + PadR(cEndereco, nTamEnd) + "' "
+	EndIf
+
+	If !Empty(cLoteCtl)
+		cQuery += "   AND BF.BF_LOTECTL = '" + PadR(cLoteCtl, nTamLot) + "' "
+	EndIf
+
+	cQuery += "   AND BF.D_E_L_E_T_ = ' ' "
+	cQuery += " ORDER BY BF.BF_PRODUTO, BF.BF_LOCAL, BE.BE_PRIOR, BF.BF_LOCALIZ "
+
+	cQuery := ChangeQuery(cQuery)
+	dbUseArea(.T., "TOPCONN", TcGenQry(,, cQuery), cAlias, .F., .T.)
+
+	While !(cAlias)->(Eof()) .And. (!lRateia .Or. nQtdRest > 0)
+		If lRateia
+			nQtdLib  := Min((cAlias)->SALDO, nQtdRest)
+			nQtdRest -= nQtdLib
+		Else
+			nQtdLib := (cAlias)->SALDO
+		EndIf
+
+		aAdd(aEnderecos, { ;
+			AllTrim((cAlias)->LOTE), ;       // 1 - Lote
+			AllTrim((cAlias)->ENDERECO), ;   // 2 - Endereço
+			nQtdLib, ;                       // 3 - Quantidade Disponível / Rateada
+			AllTrim((cAlias)->ARMAZEM), ;    // 4 - Armazém
+			AllTrim((cAlias)->PRIORIDADE) ;  // 5 - Prioridade (BE_PRIOR)
+		})
+
+		(cAlias)->(DbSkip())
+	EndDo
+
+	(cAlias)->(DbCloseArea())
+	lj7RestArea(aArea)
+
+Return aEnderecos
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} AtualizaSB2
+Valida e cria registros de saldo inicial na tabela SB2 (via CriaSB2).
+Aceita tanto um único produto/armazém quanto uma lista em lote.
+
+@type method
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 2.0
+@param xProdutos, character/array, Código do produto (string) ou lista {{cProduto, cLocal}, ...}
+@param cLocal, character, Armazém (usado quando xProdutos for string; se vazio usa B1_LOCPAD)
+@return array, Relação dos itens processados: {{cProduto, cLocal, lCriado, cStatus}, ...}
+/*/
+//-------------------------------------------------------------------
+Method AtualizaSB2(xProdutos, cLocal as character) as array Class ClassUtilitarios
+	Local aArea    := GetArea() as array
+	Local aAreaSB1 := SB1->(GetArea()) as array
+	Local aAreaSB2 := SB2->(GetArea()) as array
+	Local aLista   := {} as array
+	Local aRet     := {} as array
+	Local cProduto := "" as character
+	Local cArmazem := "" as character
+	Local nTamCod  := TamSX3("B1_COD")[1] as numeric
+	Local nTamLoc  := TamSX3("B2_LOCAL")[1] as numeric
+	Local nI       := 0 as numeric
+
+	Default xProdutos := {}
+	Default cLocal    := ""
+
+	If ValType(xProdutos) == "C" .And. !Empty(xProdutos)
+		aLista := {{xProdutos, cLocal}}
+	ElseIf ValType(xProdutos) == "A"
+		aLista := xProdutos
+	EndIf
+
+	SB1->(DbSetOrder(1)) // B1_FILIAL + B1_COD
+	SB2->(DbSetOrder(1)) // B2_FILIAL + B2_COD + B2_LOCAL
+
+	For nI := 1 To Len(aLista)
+		If ValType(aLista[nI]) == "A" .And. Len(aLista[nI]) >= 1
+			cProduto := PadR(aLista[nI, 1], nTamCod)
+			cArmazem := IIf(Len(aLista[nI]) >= 2 .And. !Empty(aLista[nI, 2]), PadR(aLista[nI, 2], nTamLoc), "")
+
+			If !SB1->(DbSeek(xFilial("SB1") + cProduto))
+				aAdd(aRet, {AllTrim(cProduto), AllTrim(cArmazem), .F., "Produto não encontrado na SB1"})
+				Loop
+			EndIf
+
+			If Empty(cArmazem)
+				cArmazem := SB1->B1_LOCPAD
+			EndIf
+
+			If SB2->(DbSeek(xFilial("SB2") + cProduto + cArmazem))
+				aAdd(aRet, {AllTrim(cProduto), AllTrim(cArmazem), .F., "SB2 já existente"})
+			Else
+				CriaSB2(cProduto, cArmazem)
+				aAdd(aRet, {AllTrim(cProduto), AllTrim(cArmazem), .T., "SB2 criado com sucesso"})
+			EndIf
+		EndIf
+	Next nI
+
+	RestArea(aAreaSB2)
+	RestArea(aAreaSB1)
+	RestArea(aArea)
+
+Return aRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} EnviaEmail
+Realiza o envio de e-mail com suporte a anexos utilizando IpMailObject.
+
+@type method
+@author Cristiano Pedroni
+@since 11/12/2026
+@version 2.0
+@param cMail, character, Destinatário(s) do e-mail
+@param cSubject, character, Assunto do e-mail (padrão: "E-mail TReport")
+@param cBody, character, Corpo do e-mail (texto ou HTML)
+@param aFile, array, Lista de caminhos dos arquivos a anexar
+@param lExibeMsg, logical, Exibe MsgAlert em caso de erro quando houver interface (padrão: .T.)
+@return array, {lRet, cMsgErro}
+/*/
+//-------------------------------------------------------------------
+Method EnviaEmail(cMail as character, cSubject as character, cBody as character, aFile as array, lExibeMsg as logical) as array Class ClassUtilitarios
+	Local oMail    := Nil as object
+	Local cMsgErro := "" as character
+	Local nFile    := 0 as numeric
+	Local lRet     := .T. as logical
+
+	Default cMail     := ""
+	Default cSubject  := "E-mail TReport"
+	Default cBody     := ""
+	Default aFile     := {}
+	Default lExibeMsg := .T.
+
+	If Empty(cMail)
+		lRet     := .F.
+		cMsgErro := "Nenhum destinatário informado para o envio do e-mail."
+	Else
+		oMail := IpMailObject():newIpMailObject()
+
+		For nFile := 1 To Len(aFile)
+			If !oMail:attachFile(aFile[nFile])
+				lRet     := .F.
+				cMsgErro += "Erro ao anexar o arquivo " + aFile[nFile] + CRLF
+				Exit
+			EndIf
+		Next nFile
+
+		If lRet
+			If !oMail:send(cMail, cSubject, cBody)
+				lRet     := .F.
+				cMsgErro += "Erro ao enviar o e-mail " + CRLF + oMail:getError()
+			EndIf
+		EndIf
+
+		FreeObj(oMail)
+	EndIf
+
+	If !lRet .And. lExibeMsg .And. !IsBlind()
+		MsgAlert(cMsgErro, "Envio de E-mail")
+	EndIf
+
+Return {lRet, cMsgErro}

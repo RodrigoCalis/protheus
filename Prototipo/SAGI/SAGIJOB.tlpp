@@ -1,0 +1,119 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "tbiconn.ch"
+
+//using // namespace ecoprimos.sagi
+
+/*/{Protheus.doc} JSAGIJOB
+Entrada para execucao via Job (StartJob / [OnStart] do appserver.ini).
+Prepara o ambiente, processa a fila ZZ0 de origem SAGI e encerra o ambiente.
+@type user function
+@author Gustavo
+@since 09/10/2026
+@param cEmpX, character, empresa (obrigatoria)
+@param cFilX, character, filial (obrigatoria)
+@example appserver.ini: [SAGIJOB] / Main=U_JSAGIJOB / Environment=<env> / nParms=2 / Parm1=01 / Parm2=01
+/*/
+User Function JSAGIJOB(cEmpX as Character, cFilX as Character)
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} SSAGIJOB
+Entrada para execucao via Schedule do Protheus.
+O Schedule passa em aEmpFil a empresa/filial do agendamento: {cEmpresa, cFilial, ...}.
+@type user function
+@author Gustavo
+@since 09/10/2026
+@param aEmpFil, array, {cEmpresa, cFilial} recebido do Schedule
+/*/
+User Function SSAGIJOB(aEmpFil as Array)
+    Local cEmpX := "" as Character
+    Local cFilX := "" as Character
+
+    If ValType(aEmpFil) == "A"
+        If Len(aEmpFil) >= 1 .And. ValType(aEmpFil[1]) == "C"
+            cEmpX := aEmpFil[1]
+        EndIf
+        If Len(aEmpFil) >= 2 .And. ValType(aEmpFil[2]) == "C"
+            cFilX := aEmpFil[2]
+        EndIf
+    EndIf
+
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} SAGIJOB
+Execucao do ciclo com o ambiente JA preparado (Monitor ZZ0MON / suite de testes).
+Para Job/Schedule use U_JSAGIJOB / U_SSAGIJOB, que preparam e encerram o ambiente.
+@type user function
+@author Gustavo
+@since 06/10/2026
+@return logical, .T. se o ciclo foi executado
+/*/
+User Function SAGIJOB()
+Return RodarCiclo()
+
+/*/{Protheus.doc} ExecutarJob
+Prepara o ambiente (PREPARE ENVIRONMENT), executa o ciclo e encerra (RESET ENVIRONMENT).
+Empresa e filial sao obrigatorias (configuradas em cada Job/agendamento).
+/*/
+Static Function ExecutarJob(cEmpX as Character, cFilX as Character)
+    If Empty(cEmpX) .Or. Empty(cFilX)
+        LogJob("Empresa/Filial nao informadas nos parametros do Job/Schedule - job abortado")
+        Return
+    EndIf
+
+    PREPARE ENVIRONMENT EMPRESA cEmpX FILIAL cFilX MODULO "FAT"  USER "admin" PASSWORD "Supinf12!Eco"
+    LogJob("Ambiente preparado - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+
+    RodarCiclo()
+
+    LogJob("Encerrando ambiente - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+    RESET ENVIRONMENT
+
+    DelClassIntf()
+Return
+
+/*/{Protheus.doc} RodarCiclo
+Executa ExecutarCiclo sob semaforo por empresa+filial (evita execucoes concorrentes do Job).
+@return logical, .T. se o ciclo foi executado
+/*/
+Static Function RodarCiclo() as Logical
+    Local cLock     := "SAGIJOB" + cEmpAnt + cFilAnt as Character
+    Local lExecutou := .F. as Logical
+
+    If !LockByName(cLock /*cName*/, .T. /*lEmpresa*/, .T. /*lFilial*/)
+        LogJob("Job ja em execucao - ciclo ignorado")
+    Else
+        ExecutarCiclo()
+        lExecutou := .T.
+        UnLockByName(cLock /*cName*/, .T. /*lEmpresa*/, .T. /*lFilial*/)
+    EndIf
+Return lExecutou
+
+/*/{Protheus.doc} ExecutarCiclo
+Um ciclo do Job: processa a fila ZZ0 de origem SAGI (gera PC/PV).
+/*/
+Static Function ExecutarCiclo()
+    Local oProc   := SagiProcFila():New("SAGIJOB") as Object
+    Local aRecnos := {} as Array
+    Local aTot    := {0, 0} as Array   // {integrados, erros}
+    Local nI      := 0 as Numeric
+
+    aRecnos := oProc:LerFila("SAGI")
+
+    For nI := 1 To Len(aRecnos)
+        oProc:Processar(aRecnos[nI], aTot)
+    Next nI
+
+    LogJob("Ciclo concluido - fila SAGI lidos: " + cValToChar(Len(aRecnos)) + ;
+        " | integrados: " + cValToChar(aTot[1]) + ;
+        " | erros: " + cValToChar(aTot[2]))
+Return
+
+/*/{Protheus.doc} LogJob
+Log do Job no console do AppServer (nome LogJob para nao colidir com a funcao nativa Log()).
+/*/
+Static Function LogJob(cMsg as Character)
+    ConOut("[SAGIJOB] " + DToC(Date()) + " " + Time() + " " + cMsg)
+Return

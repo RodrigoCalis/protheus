@@ -1,0 +1,98 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} SagiFila
+Gravacao e atualizacao da fila de integracao (tabela ZZ0).
+Status: P=Pendente, R=Reprocessar, I=Integrado, E=Erro.
+@type class
+/*/
+Class SagiFila
+	Public Method New() Constructor
+	Public Method Enfileirar(cJson as Character, cEntida as Character, cOrigem as Character, cFilZZ0 as Character, cDocto as Character) as Character
+	Public Method Sucesso(nRecno as Numeric, cMsg as Character) as Logical
+	Public Method Erro(nRecno as Numeric, cMsg as Character) as Logical
+	Public Method Reprocessar(nRecno as Numeric) as Logical
+	Private Method Finalizar(nRecno as Numeric, cStatus as Character, cMsg as Character, lIncTent as Logical) as Logical
+EndClass
+
+Method New() Class SagiFila
+Return Self
+
+/*/{Protheus.doc} Enfileirar
+Grava um registro pendente na ZZ0.
+@return character, ZZ0_ID gerado ou "" em caso de falha
+/*/
+Method Enfileirar(cJson as Character, cEntida as Character, cOrigem as Character, cFilZZ0 as Character, cDocto as Character) as Character Class SagiFila
+	Local cId := StrTran(FWUUIDV4(), "-", "") as Character
+
+	DbSelectArea("ZZ0")
+	If !RecLock("ZZ0", .T.)
+		Return ""
+	EndIf
+
+	ZZ0->ZZ0_FILIAL := cFilZZ0
+	ZZ0->ZZ0_ID     := cId
+	ZZ0->ZZ0_OPER   := "INCLUSAO"
+	ZZ0->ZZ0_DTINC  := dDataBase
+	ZZ0->ZZ0_HRINC  := Left(Time(), 5)
+	ZZ0->ZZ0_ENTIDA := cEntida
+	ZZ0->ZZ0_DOCTO  := cDocto
+	ZZ0->ZZ0_STATUS := "P"
+	ZZ0->ZZ0_JSON   := cJson
+	ZZ0->ZZ0_ORIGEM := cOrigem
+	ZZ0->ZZ0_USER   := U_UsuarioIntegracao(cOrigem)
+	ZZ0->ZZ0_TENTAT := 0
+	ZZ0->(MsUnlock())
+Return cId
+
+Method Sucesso(nRecno as Numeric, cMsg as Character) as Logical Class SagiFila
+Return ::Finalizar(nRecno, "I", cMsg, .F.)
+
+Method Erro(nRecno as Numeric, cMsg as Character) as Logical Class SagiFila
+Return ::Finalizar(nRecno, "E", cMsg, .T.)
+
+/*/{Protheus.doc} Reprocessar
+Devolve um registro com erro (E) para a fila como R.
+/*/
+Method Reprocessar(nRecno as Numeric) as Logical Class SagiFila
+	DbSelectArea("ZZ0")
+	ZZ0->(DbGoTo(nRecno))
+	If ZZ0->(Eof()) .Or. !RecLock("ZZ0", .F.)
+		Return .F.
+	EndIf
+	If ZZ0->ZZ0_STATUS <> "E"
+		ZZ0->(MsUnlock())
+		Return .F.
+	EndIf
+	ZZ0->ZZ0_STATUS := "R"
+	ZZ0->(MsUnlock())
+Return .T.
+
+Method Finalizar(nRecno as Numeric, cStatus as Character, cMsg as Character, lIncTent as Logical) as Logical Class SagiFila
+	local nTentativas	:= superGetMV( "MV_ZZTENTA" , .F. , 3 ) as numeric
+
+	DbSelectArea("ZZ0")
+	ZZ0->(DbGoTo(nRecno))
+	If ZZ0->(Eof()) .Or. !RecLock("ZZ0", .F.)
+		Return .F.
+	EndIf
+
+	ZZ0->ZZ0_LOGRET := cMsg
+	ZZ0->ZZ0_DTPROC := Date()
+	ZZ0->ZZ0_HRPROC := Left(Time(), 5)
+	If lIncTent
+		ZZ0->ZZ0_TENTAT := ZZ0->ZZ0_TENTAT + 1
+	EndIf
+
+	if cStatus == "E"
+		if ZZ0->ZZ0_TENTAT >= nTentativas
+			ZZ0->ZZ0_STATUS := cStatus
+		endif
+	else
+		ZZ0->ZZ0_STATUS := cStatus
+	endif
+
+	ZZ0->(MsUnlock())
+Return .T.

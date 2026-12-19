@@ -1,0 +1,211 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "fwmvcdef.ch"
+
+namespace custom.estoque
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} EstoqueExecAuto
+Classe de serviços para encapsular rotinas automáticas (ExecAuto)
+do módulo de Estoque e Custos (SIGAEST).
+
+@type class
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 1.2
+@see U_GetLogRotAuto, U_TrfEstPV
+/*/
+//-------------------------------------------------------------------
+Class EstoqueExecAuto
+
+	Public Method New() as object
+	Public Method TransferirMATA261(aTransf as array) as array
+
+EndClass
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} New
+Método construtor da classe EstoqueExecAuto.
+
+@type method
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 1.1
+@return object, Instância da classe EstoqueExecAuto
+/*/
+//-------------------------------------------------------------------
+Method New() as object Class EstoqueExecAuto
+Return Self
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TransferirMATA261
+Executa a rotina automática MATA261 (Transferência Múltipla - Inclusão)
+para movimentar estoque entre produto/armazém de origem e destino.
+
+@type method
+@author Cristiano Pedroni
+@since 09/12/2026
+@version 1.2
+@param aTransf, array, Lista de itens a transferir no formato:
+       {cProdOri, cLocOri, cProdDes, cLocDes, cEndOri, cEndDes, nQtde, cLote, dValidade, cLog}
+@return array, Retorno estruturado no formato:
+       [1] lRet (logical) - .T. sucesso / .F. erro
+       [2] cErroExAuto (character) - Mensagem de erro do ExecAuto
+       [3] nRecnoSD3 (numeric) - Recno do registro gerado na SD3
+       [4] cDoc (character) - Número do documento gerado (D3_DOC)
+@see U_TrfEstPV
+/*/
+//-------------------------------------------------------------------
+Method TransferirMATA261(aTransf as array) as array Class EstoqueExecAuto
+
+	Local aArea            := GetArea() as array
+	Local aAreaSB1         := SB1->(GetArea()) as array
+	Local aAreaSD3         := SD3->(GetArea()) as array
+	Local aRet             := {.T., "", 0, ""} as array
+	Local lRet             := .T. as logical
+	Local cErroExAuto      := "" as character
+	Local nRecnoSD3        := 0 as numeric
+	Local cDoc             := "" as character
+	Local cProdOri         := "" as character
+	Local cProdDes         := "" as character
+	Local cLocOri          := "" as character
+	Local cLocDes          := "" as character
+	Local cEndOri          := "" as character
+	Local cEndDes          := "" as character
+	Local cLote            := "" as character
+	Local dValidade        := CToD("") as date
+	Local cLog             := "" as character
+	Local nOpc             := 3 as numeric
+	Local nQtde            := 0 as numeric
+	Local nTamCod          := TamSX3("D3_COD")[1] as numeric
+	Local aAuto            := {} as array
+	Local aLinha           := {} as array
+	Local aLog             := {} as array
+	Local nI               := 0 as numeric
+
+	Private lMsErroAuto    := .F. as logical
+	Private lMsHelpAuto    := .T. as logical
+	Private lAutoErrNoFile := .T. as logical
+
+	Default aTransf        := {}
+
+	If Empty(aTransf)
+		aRet := {.F., "Nenhum item informado para transferência.", 0, ""}
+		RestArea(aAreaSD3)
+		RestArea(aAreaSB1)
+		RestArea(aArea)
+		Return aRet
+	EndIf
+
+	// Cabeçalho a Incluir
+	cDoc := A261RetINV(NextNumero("SD3", 2, "D3_DOC", .T.))
+	aAdd(aAuto, {cDoc, dDataBase})
+
+	SB1->(DbSetOrder(1))
+
+	For nI := 1 To Len(aTransf)
+		aLinha    := {}
+		cProdOri  := PadR(aTransf[nI, 1], nTamCod)
+		cLocOri   := aTransf[nI, 2]
+		cProdDes  := PadR(aTransf[nI, 3], nTamCod)
+		cLocDes   := aTransf[nI, 4]
+		cEndOri   := aTransf[nI, 5]
+		cEndDes   := aTransf[nI, 6]
+		nQtde     := aTransf[nI, 7]
+		cLote     := aTransf[nI, 8]
+		dValidade := aTransf[nI, 9]
+		cLog      := aTransf[nI, 10]
+
+		// Origem
+		If !SB1->(DbSeek(xFilial("SB1") + cProdOri))
+			lRet        := .F.
+			cErroExAuto := "Produto origem não encontrado na SB1: " + AllTrim(cProdOri)
+			Exit
+		EndIf
+
+		If Empty(cLocOri)
+			cLocOri := SB1->B1_LOCPAD
+		EndIf
+
+		aAdd(aLinha, {"ITEM"      , StrZero(nI, 3) , Nil})
+		aAdd(aLinha, {"D3_COD"    , SB1->B1_COD    , Nil}) // Cod Produto origem
+		aAdd(aLinha, {"D3_DESCRI" , SB1->B1_DESC   , Nil}) // Descr produto origem
+		aAdd(aLinha, {"D3_UM"     , SB1->B1_UM     , Nil}) // Unidade medida origem
+		aAdd(aLinha, {"D3_LOCAL"  , cLocOri        , Nil}) // Armazem origem (BM_ZZLOCAL)
+		aAdd(aLinha, {"D3_LOCALIZ", cEndOri        , Nil}) // Endereco origem
+
+		// Destino
+		If !SB1->(DbSeek(xFilial("SB1") + cProdDes))
+			lRet        := .F.
+			cErroExAuto := "Produto destino não encontrado na SB1: " + AllTrim(cProdDes)
+			Exit
+		EndIf
+
+		aAdd(aLinha, {"D3_COD"    , SB1->B1_COD    , Nil}) // Cod produto destino
+		aAdd(aLinha, {"D3_DESCRI" , SB1->B1_DESC   , Nil}) // Descr produto destino
+		aAdd(aLinha, {"D3_UM"     , SB1->B1_UM     , Nil}) // Unidade medida destino
+		aAdd(aLinha, {"D3_LOCAL"  , cLocDes        , Nil}) // Armazem destino
+		aAdd(aLinha, {"D3_LOCALIZ", cEndDes        , Nil}) // Endereco destino
+
+		aAdd(aLinha, {"D3_NUMSERI", ""             , Nil}) // Numero serie
+		aAdd(aLinha, {"D3_LOTECTL", cLote          , Nil}) // Lote Origem
+		aAdd(aLinha, {"D3_NUMLOTE", ""             , Nil}) // Sublote origem
+		aAdd(aLinha, {"D3_DTVALID", dValidade      , Nil}) // Data validade
+		aAdd(aLinha, {"D3_POTENCI", 0              , Nil}) // Potencia
+		aAdd(aLinha, {"D3_QUANT"  , nQtde          , Nil}) // Quantidade
+		aAdd(aLinha, {"D3_QTSEGUM", 0              , Nil}) // Seg unidade medida
+		aAdd(aLinha, {"D3_ESTORNO", ""             , Nil}) // Estorno
+		aAdd(aLinha, {"D3_NUMSEQ" , ""             , Nil}) // Numero sequencia D3_NUMSEQ
+
+		aAdd(aLinha, {"D3_LOTECTL", cLote          , Nil}) // Lote destino
+		aAdd(aLinha, {"D3_NUMLOTE", ""             , Nil}) // Sublote destino
+		aAdd(aLinha, {"D3_DTVALID", dValidade      , Nil}) // Validade lote destino
+		aAdd(aLinha, {"D3_ITEMGRD", ""             , Nil}) // Item Grade
+
+		aAdd(aLinha, {"D3_CODLAN" , ""             , Nil}) // Cat83 prod origem
+		aAdd(aLinha, {"D3_CODLAN" , ""             , Nil}) // Cat83 prod destino
+
+		If SD3->(FieldPos("D3_ZZLOG")) > 0
+			aAdd(aLinha, {"D3_ZZLOG", cLog, Nil}) // Log da transferencia
+		EndIf
+
+		aAdd(aAuto, aLinha)
+	Next nI
+
+	If lRet
+		MSExecAuto({|x, y| MATA261(x, y)}, aAuto, nOpc)
+
+		If lMsErroAuto
+			lRet        := .F.
+			aLog        := GetAutoGRLog()
+			cErroExAuto := u_GetLogRotAuto(aLog)
+
+			If IsTelNet()
+				VTAlert("Ocorreu erro na rotina de Transferencia: " + cErroExAuto, "Aviso", .T., 4000)
+			EndIf
+		Else
+			nRecnoSD3 := SD3->(Recno())
+			cDocSeek  := PadR(cDoc, TamSX3("D3_DOC")[1])
+
+			If SD3->(FieldPos("D3_ZZLOG")) > 0 .And. !Empty(cLog)
+				SD3->(DbSetOrder(2)) // D3_FILIAL + D3_DOC + D3_COD
+				If SD3->(DbSeek(xFilial("SD3") + cDocSeek))
+					While !SD3->(Eof()) .And. SD3->D3_FILIAL == xFilial("SD3") .And. SD3->D3_DOC == cDocSeek
+						If RecLock("SD3", .F.)
+							SD3->D3_ZZLOG := cLog
+							SD3->(MsUnlock())
+						EndIf
+						SD3->(DbSkip())
+					EndDo
+				EndIf
+			EndIf
+		EndIf
+	EndIf
+
+	aRet := {lRet, cErroExAuto, nRecnoSD3, cDoc}
+
+	RestArea(aAreaSD3)
+	RestArea(aAreaSB1)
+	RestArea(aArea)
+
+Return aRet

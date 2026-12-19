@@ -1,0 +1,23 @@
+#INCLUDE "protheus.ch"
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} MyHelp
+Exibe aviso padronizado ao usuário utilizando a função Help().
+
+@type user function
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.0
+@param cMsg, character, Mensagem descrevendo o problema
+@param cSolucao, character, Mensagem descrevendo a solução
+@param cID, character, Identificador do Help (padrão: função chamadora)
+@return Nil
+/*/
+//-------------------------------------------------------------------
+User Function MyHelp(cMsg, cSolucao, cID)
+	Default cMsg     := ""
+	Default cSolucao := ""
+	Default cID      := ProcName(1)
+
+	Help(NIL, NIL, cID, NIL, cMsg, 1, 0, NIL, NIL, NIL, NIL, NIL, {cSolucao})
+Return

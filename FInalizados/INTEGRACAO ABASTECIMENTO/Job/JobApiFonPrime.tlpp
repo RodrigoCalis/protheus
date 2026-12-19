@@ -1,0 +1,285 @@
+#INCLUDE 'totvs.ch'
+#INCLUDE 'topconn.ch'
+#INCLUDE "tlpp-core.th"
+
+#DEFINE HORASERVER           Time()
+#DEFINE DATASERVER           Date()
+#DEFINE ENTER                chr(13) + chr(10)
+
+/*/{Protheus.doc} JobApiFonPrime
+Job para integracao do Abastecimento Posto Interno (Modulo Gestao de Frotas).
+@type function
+@version 12.1.2410
+@author Cristiano Pedroni
+@since 10/06/2025
+@return Nil
+/*/
+
+User Function JobApiFonPrime(aEmpFil)
+
+	Local _cEmpresa := ""
+	Local _cFilial  := ""
+
+	Private lJob    := .F.
+	Default aEmpFil :={"01", "0101"}
+
+	If len(aEmpFil) >= 2 .and. (isBlind() .or. Type("cFilAnt") == "U")
+
+		_cEmpresa := aEmpFil[1] // Codigo da Empresa
+		_cFilial  := aEmpFil[2] // Codigo da Filial
+		lJob := .T.
+
+		Conout('_cEmpresa:' + _cEmpresa)
+		Conout('_cFilial:' + _cFilial)
+
+		RpcSetType( 3 )
+		RpcSetEnv( _cEmpresa , _cFilial )
+
+		Conout("--------------------------------------------------------------------------------------------------")
+		Conout("------- [JobApiFonPrime] - Job API FON PRIME -----------------------------------------------------")
+		Conout("--------" + dtoc(date()) + " " + time() + "-------------------------------------------------------")
+
+		RunJob()
+
+		Conout("------- [JobApiFonPrime] - Executado com sucesso -----------")
+
+		Conout("-----------------------------------------------------------")
+		Conout("------- [JobApiFonPrime] - Finalizando Integracao --------")
+		Conout("-------" + dtoc(date()) + " " + time() + "-----------------")
+
+		RpcClearEnv()
+
+	Else
+
+		FWMsgRun(, {|| RunJob() },,"Aguarde, executando o JOB API Integracao Fon Prime")
+
+	EndIf
+
+Return
+
+/*
+Funcao faz a requisicao do EndPoint da FON PRIME para gravacao dos dados na tabela ZZ2 (Tabela de controle da Integracao).
+*/
+Static Function RunJob()
+
+	Local aArea           := GetArea()
+	Local cUrlApi         := GetNewPar("ZZ_INTAB01","https://api-fon-aws-prod.gvrlabs.io/api-fon") // Informar o EndPoint para requisicao Abastecimento
+	Local cChaveAPI1      := GetNewPar("ZZ_INTAB02","")                                            // Informar a API Key para integracao Abastecimento
+	Local cChaveAPI2      := GetNewPar("ZZ_INTAB03","")                                            // Informar a API Key para integracao Abastecimento
+	Local cFilAPI         := GetNewPar("ZZ_INTAB06","30=0101,25=0201")                             // Informar De/Para Empresa Integracao Abastecimento
+	Local cFilIntegracao  := GetNewPar("ZZ_INTAB07","0201")                                        // Informar as Filiais de Integracao Abastecimento
+	Local cChaveAPI       := AllTrim(cChaveAPI1) + AllTrim(cChaveAPI2)
+	Local oRest           := FwRest():New(cUrlApi)
+	Local oAbastecimento  := ClassFrotas():New()
+	Local oJsonObject     := Nil
+	Local oItens          := Nil
+	Local oDados          := Nil
+	Local oJsonAbast      := Nil
+	Local cResource       := "/request"
+	Local cResourceReturn := ""
+	Local cPath           := "/request/confirmByApiKey/"
+	Local cFilAbast       := ""
+	Local cJsonObject     := ""
+	Local cJsonCab        := ""
+	Local cJsonRetorno    := ""
+	Local cEmpresaAPI     := ""
+	Local cIdProcess      := ""
+	Local cInt            := "ABASTECIMENTO"
+	Local cErro           := ""
+	Local cResult         := ""
+	Local cJsonString     := ""
+	Local cMensagem       := ""
+	Local cErroExAuto     := ""
+	Local cChaveZZ2       := ""
+	Local cTitulo         := "Integração Fon Prime - Abastecimento Posto Interno"
+	Local dDataAbast      := ""
+	Local cHoraAbast      := ""
+	Local cPlaca          := ""
+	Local cCombustivel    := ""
+	Local aHeader         := {}
+	Local aJson           := {}
+	Local lContinua       := .F.
+	Local lRet            := .T.
+	Local lExisteDados    := .T.
+	Local lExisteZZ2      := .F.
+	Local nPos            := 0
+	Local nCode           := 0
+	Local i
+
+	AAdd(aHeader, "api-key: " + cChaveAPI)
+	AAdd(aHeader, "Content-Type: application/json")
+	AAdd(aHeader, "charset: UTF-8")
+	oRest:SetPath(cResource)
+
+	If (oRest:Get(aHeader))
+		cJsonString  := oRest:GetResult()
+		oJsonObject  := JsonObject():New()
+		cErro        := oJsonObject:FromJson(cJsonString)
+		lExisteDados := !Empty(oJsonObject[ 'process' ])
+		cIdProcess   := oJsonObject[ 'process' ]
+		If !Empty(cErro)
+			cMensagem   := "Falha ao converter texto para Objeto JSON: " + CRLF + cErro"
+		ElseIf Empty(cIdProcess)
+			cMensagem := "Não possui registros na API para integração!"
+		Else
+			oItens      := oJsonObject:GetJsonObject( 'data' )
+			lContinua   := .T.
+		EndIf
+		If lJob
+			ConOut("GET: " + oRest:GetResult())
+		EndIf
+	Else
+		If lJob
+			ConOut("GET: " + oRest:GetLastError())
+		Else
+			cMensagem := "GET: " + oRest:GetLastError()
+		EndIf
+	EndIf
+
+	If lContinua
+
+		oJsonAbast := JsonObject():New()
+		cJsonCab += '{' + CRLF
+		cJsonCab += '"ok": "' + cValToChar(oJsonObject['ok']) + '",' + CRLF
+		cJsonCab += '"process": "' + cIdProcess + '",' + CRLF
+		cJsonCab += '"numOfDocs": ' + cValToChar(oJsonObject['numOfDocs']) + ',' + CRLF
+		cJsonCab += '"requestNro": ' + cValToChar(oJsonObject['requestNro']) + ',' + CRLF
+		cJsonCab += '"requestsPerDayLimit": ' + cValToChar(oJsonObject['requestsPerDayLimit']) + ',' + CRLF
+
+		For i := 1 to Len(oItens)
+
+			cEmpresaAPI := cValToChar(oItens[i]:GetJsonObject( 'Fleet_code' ))
+			nPos        := AT(cEmpresaAPI,cFilAPI)
+			cFilAbast   := SUBSTR(cFilAPI,nPos + 3,FWSizeFilial())
+
+			If (cFilAbast $ cFilIntegracao)
+
+				cJsonObject := cJsonCab + CRLF
+				cJsonObject += '"data": [' + CRLF
+				cJsonObject += '{' + CRLF
+				cJsonObject += '"dbId": "' + oItens[i]:GetJsonObject( 'dbId' ) + '",' + CRLF
+				cJsonObject += '"Stn_id": ' + cValToChar(oItens[i]:GetJsonObject( 'Stn_id' )) + ',' + CRLF
+				cJsonObject += '"Id": ' + cValToChar(oItens[i]:GetJsonObject( 'Id' )) + ',' + CRLF
+				cJsonObject += '"Timestamp": "' + cValToChar(oItens[i]:GetJsonObject( 'Timestamp' )) + '",' + CRLF
+				cJsonObject += '"Quantity": ' + cValToChar(oItens[i]:GetJsonObject( 'Quantity' )) + ',' + CRLF
+				cJsonObject += '"Nozzle": ' + cValToChar(oItens[i]:GetJsonObject( 'Nozzle' )) + ',' + CRLF
+				cJsonObject += '"Pump": ' + cValToChar(oItens[i]:GetJsonObject( 'Pump' )) + ',' + CRLF
+				cJsonObject += '"Mean_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Mean_name' )) + '",' + CRLF
+				cJsonObject += '"Plate": "' + cValToChar(oItens[i]:GetJsonObject( 'Plate' )) + '",' + CRLF
+				cJsonObject += '"Tag": "' + cValToChar(oItens[i]:GetJsonObject( 'Tag' )) + '",' + CRLF
+				cJsonObject += '"Fleet_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Fleet_name' )) + '",' + CRLF
+				cJsonObject += '"Fleet_code": ' + cValToChar(oItens[i]:GetJsonObject( 'Fleet_code' )) + ',' + CRLF
+				cJsonObject += '"Dept_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Dept_name' )) + '",' + CRLF
+				cJsonObject += '"Dept_code": ' + cValToChar(oItens[i]:GetJsonObject( 'Dept_code' )) + ',' + CRLF
+				cJsonObject += '"Product_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Product_name' )) + '",' + CRLF
+				cJsonObject += '"Product_code": ' + cValToChar(oItens[i]:GetJsonObject( 'Product_code' )) + ',' + CRLF
+				cJsonObject += '"Odometer": ' + cValToChar(oItens[i]:GetJsonObject( 'Odometer' )) + ',' + CRLF
+				cJsonObject += '"Engine_hours": "' + cValToChar(oItens[i]:GetJsonObject( 'Engine_hours' )) + '",' + CRLF
+				If !Empty(oItens[i]:GetJsonObject( 'Tank_name' ))
+					cJsonObject += '"Tank_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Tank_name' )) + '",' + CRLF
+				Else
+					cJsonObject += '"Tank_name": "TANQUE51",' + CRLF
+				EndIf
+				cJsonObject += '"Tank_id": ' + cValToChar(oItens[i]:GetJsonObject( 'Tank_id' )) + ',' + CRLF
+				cJsonObject += '"Stn_name": "' + cValToChar(oItens[i]:GetJsonObject( 'Stn_name' )) + '"' + CRLF
+				cJsonObject += '}' + CRLF
+				cJsonObject += ']' + CRLF
+				cJsonObject += '}'
+
+				cPlaca                := oItens[i]:GetJsonObject( 'Plate' )
+				dDataAbast            := STRTRAN(SUBSTR(oItens[i]:GetJsonObject( 'Timestamp' ),1,10),"-","")
+				cHoraAbast            := SUBSTR(oItens[i]:GetJsonObject( 'Timestamp' ),12,5)
+				cCombustivel          := cValToChar(oItens[i]:GetJsonObject( 'Product_code' ))
+
+				oDados                := JsonObject():New()
+				oDados["filial"]      := cFilAbast
+				oDados["int"]         := cInt
+				oDados["id_process"]  := cIdProcess
+				oDados["codigo_bem"]  := oItens[i]:GetJsonObject( 'Mean_name' )
+				oDados["placa"]       := cPlaca
+				oDados["codigo_comb"] := cCombustivel
+				oDados["nome_comb"]   := oItens[i]:GetJsonObject( 'Product_name' )
+				oDados["hodometro"]   := oItens[i]:GetJsonObject( 'Odometer' )
+				oDados["data_abast"]  := dDataAbast
+				oDados["hora_abast"]  := cHoraAbast
+				oDados["quantidade"]  := oItens[i]:GetJsonObject( 'Quantity' )
+				oDados["json"]        := cJsonObject
+				
+				cChaveZZ2  := cFilAbast + cPlaca + dDataAbast + cHoraAbast + cCombustivel
+				lExisteZZ2 := oAbastecimento:ValidaAbastecimentoZZ2(cFilAbast,cChaveZZ2)
+				If !(lExisteZZ2)
+					aAdd(aJson,oDados)
+				EndIf
+
+			EndIf
+
+		Next i
+
+		FreeObj(oDados)
+		FreeObj(oItens)
+		oJsonAbast:set(aJson)
+		oJsonAbast:toJson()
+
+		If Len(oJsonAbast) > 0
+
+			BEGIN TRANSACTION
+
+				u_GravaLogApi(oJsonAbast,@lRet,@cErroExAuto)
+
+				If lRet
+					cJsonRetorno := '{'
+					cJsonRetorno += '"ok": true'
+					cJsonRetorno += '}'
+					cResourceReturn := cPath + cIdProcess
+					oRest:SetPath(cResourceReturn)
+					oRest:SetPostParams(cJsonRetorno)
+					If oRest:Put( aHeader,cJsonRetorno )
+						nCode   := Val(oRest:GetHTTPCode())
+						cResult := oRest:GetResult()
+						oRest:SetLegacySuccess( .F. )
+					Else
+						lRet      := .F.
+						cMensagem := "Erro no Método PUT: " + oRest:GetLastError()
+					EndIf
+				Else
+					lRet      := .F.
+					cMensagem := "Ocorreu erro na rotina automatica para gravação da tabela ZZ2 - Log de Integração da API!" + CRLF + cErroExAuto
+				EndIf
+
+				If !(lRet)
+					DisarmTransaction()
+				EndIf
+
+			END TRANSACTION
+
+		EndIf
+
+		FreeObj(oJsonAbast)
+		FreeObj(oAbastecimento)
+
+	EndIf
+
+	If !(lJob)
+		If !(lContinua) .and. lExisteDados
+			FWAlertError(cMensagem,cTitulo)
+		ElseIf !(lContinua) .and. !(lExisteDados)
+			FWAlertWarning(cMensagem,cTitulo)
+		ElseIf lContinua .and. lRet
+			FWAlertSuccess("Os registros da integração API foram gravados com Sucesso.",cTitulo)
+		ElseIf lContinua .and. !(lRet)
+			FWAlertError(cMensagem,cTitulo)
+		EndIf
+	EndIf
+
+	FreeObj(oJsonObject)
+	FreeObj(oRest)
+	RestArea(aArea)
+
+Return (NIL)
+
+
+
+
+
+
+

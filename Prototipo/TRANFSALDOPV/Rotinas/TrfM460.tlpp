@@ -1,0 +1,67 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} TrfM460
+Acionada pelo Outras Ações do MATA460A (MA461ROT) a partir do item
+posicionado na SC9. Executa a transferência de saldo híbrido, libera
+o bloqueio de estoque, marca os itens do pedido no MarkBrowse e
+dispara a preparação do Documento de Saída (Ma460Nota).
+
+@type user function
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.1
+@return Nil
+@see U_MA461ROT, U_TrfEstPV
+/*/
+//-------------------------------------------------------------------
+User Function TrfM460()
+	Local aArea   := lj7GetArea({"SC5", "SC6"}) as array
+	Local nOrdSC9 := SC9->(IndexOrd()) as numeric
+	Local cPedido := SC9->C9_PEDIDO as character
+	Local cFilSC9 := xFilial("SC9") as character
+	Local cMarca  := ThisMark() as character
+	Local lOk     := .T. as logical
+
+	If Empty(cPedido)
+		MsgAlert("Posicione em um item de pedido válido na tela.", "Atenção")
+		lj7RestArea(aArea)
+		Return
+	EndIf
+
+	// 1. Executa a transferência híbrida e a liberação de estoque na SC9
+	lOk := U_TrfEstPV(cPedido)
+
+	If lOk
+		// 2. Marca automaticamente os itens liberados do pedido no MarkBrowse
+		DbSelectArea("SC9")
+		SC9->(DbSetOrder(1)) // C9_FILIAL + C9_PEDIDO + C9_ITEM + C9_SEQUEN + C9_PRODUTO
+		If SC9->(DbSeek(cFilSC9 + cPedido))
+			While !SC9->(Eof()) .And. SC9->C9_FILIAL == cFilSC9 .And. SC9->C9_PEDIDO == cPedido
+				If Empty(SC9->C9_NFISCAL) .And. Empty(SC9->C9_BLEST) .And. Empty(SC9->C9_BLCRED)
+					If RecLock("SC9", .F.)
+						SC9->C9_OK := cMarca
+						SC9->(MsUnlock())
+					EndIf
+				EndIf
+				SC9->(DbSkip())
+			EndDo
+		EndIf
+
+		// Restaura o índice original do MarkBrowse e sai do EOF antes do refresh
+		SC9->(DbSetOrder(nOrdSC9))
+		SC9->(DbGoTop())
+		MarkBRefresh()
+
+		// 3. Dispara a tela padrão de Preparação de Documento de Saída
+		Ma460Nota("SC9")
+
+		// 4. Atualiza o MarkBrowse após o faturamento
+		SC9->(DbSetOrder(nOrdSC9))
+		SC9->(DbGoTop())
+		MarkBRefresh()
+	EndIf
+
+	lj7RestArea(aArea)
+Return

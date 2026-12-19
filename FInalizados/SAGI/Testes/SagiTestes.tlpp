@@ -1,0 +1,434 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+//using // namespace ecoprimos.sagi
+
+// Dados de teste - AJUSTAR AO AMBIENTE DE HOMOLOGACAO
+#define TST_EMP     "01"
+#define TST_FIL     "0101"
+#define TST_FILSAG  "0101"
+#define TST_FORNECE "000001"
+#define TST_LOJAFOR "01"
+#define TST_CLIENTE "000001"
+#define TST_LOJACLI "01"
+#define TST_PRODPC  "MP0001"
+#define TST_PRODPV  "PA001"
+#define TST_TES     "501"
+#define TST_COND    "001"
+#define TST_NATUREZ "10101"
+
+Static nFalhas := 0
+
+//-------------------------------------------------------------------
+// Infraestrutura
+//-------------------------------------------------------------------
+Static Function Abrir(cSuite as Character) as Logical
+    Local lAbriu := .F. as Logical
+
+    If Select("SX2") == 0
+        RpcSetEnv(TST_EMP, TST_FIL)
+        lAbriu := .T.
+    EndIf
+    nFalhas := 0
+    ConOut("[" + cSuite + "] inicio")
+Return lAbriu
+
+Static Function Fechar(lAbriu as Logical, cSuite as Character)
+    If nFalhas == 0
+        ConOut("[" + cSuite + "] OK - todos os testes passaram")
+    Else
+        ConOut("[" + cSuite + "] FALHOU - " + cValToChar(nFalhas) + " falha(s)")
+    EndIf
+    If lAbriu
+        RpcClearEnv()
+    EndIf
+Return
+
+Static Function Assert(lCond as Logical, cMsg as Character)
+    If lCond
+        ConOut("  ok    : " + cMsg)
+    Else
+        nFalhas++
+        ConOut("  FALHA : " + cMsg)
+    EndIf
+Return
+
+//-------------------------------------------------------------------
+// Suite: SagiUtil
+//-------------------------------------------------------------------
+User Function TSAGIUTL()
+    Local lAbriu := Abrir("TSAGIUTL") as Logical
+    Local cErro  := "" as Character
+    Local jPay
+    Local jAux   := JsonObject():New() as Json
+
+    jPay := U_LerPayload('{"cabecalho":{"fornecedor":"000001"},"itens":[{"item":"01"}]}', @cErro)
+    Assert(ValType(jPay) == "J" .And. Empty(cErro), "LerPayload aceita payload valido")
+
+    jPay := U_LerPayload('{"cabecalho": ', @cErro)
+    Assert(ValType(jPay) == "U" .And. "JSON invalido" $ cErro, "LerPayload rejeita JSON malformado")
+
+    jPay := U_LerPayload('{"itens":[{"item":"01"}]}', @cErro)
+    Assert(ValType(jPay) == "U" .And. "cabecalho" $ cErro, "LerPayload exige cabecalho")
+
+    jPay := U_LerPayload('{"cabecalho":{},"itens":[]}', @cErro)
+    Assert(ValType(jPay) == "U" .And. "itens" $ cErro, "LerPayload exige itens nao vazio")
+
+    jPay := U_LerPayload('{"cabecalho":{},"itens":["x"]}', @cErro)
+    Assert(ValType(jPay) == "U" .And. "nao e objeto" $ cErro, "LerPayload exige itens como objeto")
+
+    jAux["texto"] := "  ABC "
+    jAux["numero"] := 10
+    jAux["numtxt"] := "10,5"
+    Assert(U_JsonStr(jAux, "texto") == "ABC", "JsonStr faz AllTrim")
+    Assert(U_JsonStr(jAux, "numero") == "10", "JsonStr converte numero")
+    Assert(U_JsonStr(jAux, "naoexiste") == "", "JsonStr de chave ausente = vazio")
+    Assert(U_JsonNum(jAux, "numero") == 10, "JsonNum le numero")
+    Assert(U_JsonNum(jAux, "numtxt") == 10.5, "JsonNum converte texto com virgula")
+    Assert(U_JsonNum(jAux, "naoexiste") == 0, "JsonNum de chave ausente = 0")
+
+    jAux := JsonObject():New()
+    jAux["ordem_pesagem"] := "123"
+    jAux["ticket_pesagem"] := "456"
+    Assert(U_ChaveNegocio(jAux, "SC7") == "123/456", "ChaveNegocio SC7 = ordem/ticket")
+    jAux := JsonObject():New()
+    jAux["contrato"] := "C1"
+    jAux["medicao"] := "M1"
+    Assert(U_ChaveNegocio(jAux, "SC5") == "C1/M1", "ChaveNegocio SC5 = contrato/medicao")
+
+    Assert(U_ItemFormatado("01", "C7_ITEM", 9) == StrZero(1, TamSX3("C7_ITEM")[1]), "ItemFormatado ajusta ao tamanho do campo")
+    Assert(U_ItemFormatado("", "C6_ITEM", 3) == StrZero(3, TamSX3("C6_ITEM")[1]), "ItemFormatado usa sequencia quando vazio")
+    Assert(U_ItemFormatado("1A", "C7_ITEM", 4) == StrZero(4, TamSX3("C7_ITEM")[1]), "ItemFormatado item nao numerico usa sequencia")
+    Assert(U_ItemFormatado("00", "C6_ITEM", 2) == StrZero(2, TamSX3("C6_ITEM")[1]), "ItemFormatado item zero usa sequencia")
+
+    Assert("pedido de compra incluido pelo usuario" $ U_TextoLogPedido("compra"), "TextoLogPedido no formato da spec")
+    Assert(StrZero(Year(Date()), 4) $ U_TextoLogPedido("venda"), "TextoLogPedido data com ano de 4 digitos")
+
+    Fechar(lAbriu, "TSAGIUTL")
+Return
+
+//-------------------------------------------------------------------
+// Suite: SagiConfig
+//-------------------------------------------------------------------
+User Function TSAGICFG()
+    Local lAbriu := Abrir("TSAGICFG") as Logical
+    Local oCfg   := SagiConfig():New() as Object
+
+    // De/Para ZZ3 usado somente como fallback da filial do ECOTEC (SAGI usa o header tenantID)
+    Assert(AllTrim(oCfg:FilialProtheus(TST_FILSAG)) == TST_FIL, "ZZ3 resolve filial externa " + TST_FILSAG)
+    Assert(Empty(oCfg:FilialProtheus("NAOEXISTE")), "Filial externa sem De/Para = vazio")
+    Assert(Empty(oCfg:FilialProtheus("")), "Filial externa vazia = vazio")
+    Assert(AllTrim(oCfg:FilialEcotec(TST_FIL)) == TST_FIL, "FilialEcotec aceita filial Protheus valida")
+    Assert(Empty(oCfg:FilialEcotec("")), "FilialEcotec vazia = vazio")
+    Assert(ValType(oCfg:CondPagPadrao()) == "C", "CondPagPadrao le MV_ZZSGCND")
+
+    Fechar(lAbriu, "TSAGICFG")
+Return
+
+//-------------------------------------------------------------------
+// Suite: SagiFila
+//-------------------------------------------------------------------
+User Function TSAGIFIL()
+    Local lAbriu := Abrir("TSAGIFIL") as Logical
+    Local oFila  := SagiFila():New() as Object
+    Local cId    := "" as Character
+    Local nRecno := 0 as Numeric
+    Local lAchou := .F. as Logical
+
+    cId := oFila:Enfileirar('{"teste":true}', "SC7", "SAGI", TST_FIL, "ORD/TCK")
+    If Empty(cId)
+        Assert(.F., "Enfileirar falhou - suite interrompida")
+        Fechar(lAbriu, "TSAGIFIL")
+        Return
+    EndIf
+    Assert(Len(cId) == 32 .And. !("-" $ cId), "Enfileirar retorna ID de 32 caracteres sem hifens")
+
+    DbSelectArea("ZZ0")
+    ZZ0->(DbSetOrder(1))
+    lAchou := ZZ0->(DbSeek(PadR(TST_FIL, TamSX3("ZZ0_FILIAL")[1]) + cId))
+    Assert(lAchou, "Registro gravado na ZZ0")
+    If !lAchou
+        Fechar(lAbriu, "TSAGIFIL")
+        Return
+    EndIf
+    nRecno := ZZ0->(Recno())
+    Assert(ZZ0->ZZ0_STATUS == "P", "Status inicial P")
+    Assert(AllTrim(ZZ0->ZZ0_OPER) == "INCLUSAO", "Operacao INCLUSAO")
+    Assert(AllTrim(ZZ0->ZZ0_ENTIDA) == "SC7" .And. AllTrim(ZZ0->ZZ0_ORIGEM) == "SAGI", "Entidade e origem")
+    Assert(AllTrim(ZZ0->ZZ0_DOCTO) == "ORD/TCK", "Documento = chave de negocio")
+    Assert(Len(AllTrim(ZZ0->ZZ0_HRINC)) == 5, "Hora de inclusao HH:MM")
+    Assert(ZZ0->ZZ0_TENTAT == 0, "Tentativas zerada")
+
+    Assert(!oFila:Reprocessar(nRecno), "Reprocessar recusa status diferente de E")
+
+    oFila:Erro(nRecno, "erro de teste")
+    ZZ0->(DbGoTo(nRecno))
+    Assert(ZZ0->ZZ0_STATUS == "E" .And. ZZ0->ZZ0_TENTAT == 1, "Erro grava E e incrementa tentativas")
+    Assert("erro de teste" $ ZZ0->ZZ0_LOGRET .And. !Empty(ZZ0->ZZ0_DTPROC), "Erro grava log e data de processamento")
+
+    Assert(oFila:Reprocessar(nRecno), "Reprocessar aceita status E")
+    ZZ0->(DbGoTo(nRecno))
+    Assert(ZZ0->ZZ0_STATUS == "R", "Reprocessar grava R")
+
+    oFila:Sucesso(nRecno, "Sucesso: teste")
+    ZZ0->(DbGoTo(nRecno))
+    Assert(ZZ0->ZZ0_STATUS == "I" .And. ZZ0->ZZ0_TENTAT == 1, "Sucesso grava I sem incrementar tentativas")
+
+    // limpeza
+    ZZ0->(DbGoTo(nRecno))
+    If ZZ0->ZZ0_ID == cId .And. RecLock("ZZ0", .F.)
+        ZZ0->(DbDelete())
+        ZZ0->(MsUnlock())
+    EndIf
+
+    Fechar(lAbriu, "TSAGIFIL")
+Return
+
+//-------------------------------------------------------------------
+// Suite: SagiPedCompra (INCLUI PEDIDO REAL - SOMENTE HOMOLOGACAO)
+//-------------------------------------------------------------------
+Static Function PayloadPC(cOrdem as Character, cFornece as Character) as Json
+    Local jPay  := JsonObject():New() as Json
+    Local jCab  := JsonObject():New() as Json
+    Local jItem := JsonObject():New() as Json
+
+    jCab["fornecedor"]     := cFornece
+    jCab["loja"]           := TST_LOJAFOR
+    jCab["ordem_pesagem"]  := cOrdem
+    jCab["ticket_pesagem"] := "T" + cOrdem
+    jItem["item"]           := "01"
+    jItem["produto"]        := TST_PRODPC
+    jItem["qtde"]           := 10
+    jItem["preco_unitario"] := 100
+    jPay["cabecalho"] := jCab
+    jPay["itens"]     := {jItem}
+Return jPay
+
+User Function TSAGIPC()
+    Local lAbriu := Abrir("TSAGIPC") as Logical
+    Local cOrdem := "TPC" + StrTran(Time(), ":", "") as Character
+    Local oPed   := SagiPedCompra():New() as Object
+    Local lOk    := .F. as Logical
+    Local jPay   as Json
+    Local jItem  as Json
+
+    lOk := oPed:Gerar(PayloadPC(cOrdem, TST_FORNECE))
+    Assert(lOk, "Gera PC valido. Erro: " + oPed:GetErro())
+    Assert(!Empty(oPed:GetNumero()), "Retorna numero do PC: " + oPed:GetNumero())
+
+    If lOk
+        DbSelectArea("SC7")
+        SC7->(DbSetOrder(1))
+        Assert(SC7->(DbSeek(xFilial("SC7") + oPed:GetNumero())), "PC existe na SC7")
+        Assert(AllTrim(SC7->C7_ZZORDEM) == cOrdem, "C7_ZZORDEM gravado")
+        Assert(AllTrim(SC7->C7_ZZTICKE) == "T" + cOrdem, "C7_ZZTICKE gravado")
+        Assert("pedido de compra incluido" $ SC7->C7_ZZLOG, "C7_ZZLOG gravado")
+        Assert(SC7->C7_QUANT == 10 .And. SC7->C7_PRECO == 100, "Quantidade e preco")
+    EndIf
+
+    // duplicidade depende do primeiro PC ter sido gerado
+    If lOk
+        oPed := SagiPedCompra():New()
+        Assert(!oPed:Gerar(PayloadPC(cOrdem, TST_FORNECE)), "Recusa ordem/ticket duplicado")
+        Assert(Left(oPed:GetErro(), 9) == "Duplicado", "Mensagem de duplicidade: " + oPed:GetErro())
+    EndIf
+
+    oPed := SagiPedCompra():New()
+    Assert(!oPed:Gerar(PayloadPC(cOrdem + "X", "ZZZZZZ")), "Recusa fornecedor inexistente")
+    Assert("nao cadastrado" $ oPed:GetErro(), "Mensagem de fornecedor: " + oPed:GetErro())
+
+    // tag cnpj preenchida tem prioridade sobre fornecedor/loja: CNPJ inexistente e erro
+    jPay := PayloadPC(cOrdem + "C", TST_FORNECE)
+    jPay["cabecalho"]["cnpj"] := "99999999999999"
+    oPed := SagiPedCompra():New()
+    Assert(!oPed:Gerar(jPay), "Recusa CNPJ de fornecedor inexistente")
+    Assert("CNPJ" $ oPed:GetErro(), "Mensagem de CNPJ: " + oPed:GetErro())
+
+    jPay  := PayloadPC(cOrdem + "R", TST_FORNECE)
+    jItem := JsonObject():New()
+    jItem["item"]           := jPay["itens"][1]["item"]
+    jItem["produto"]        := jPay["itens"][1]["produto"]
+    jItem["qtde"]           := jPay["itens"][1]["qtde"]
+    jItem["preco_unitario"] := jPay["itens"][1]["preco_unitario"]
+    aAdd(jPay["itens"], jItem)
+    oPed := SagiPedCompra():New()
+    Assert(!oPed:Gerar(jPay), "Recusa itens repetidos")
+    Assert("repetido" $ oPed:GetErro(), "Mensagem de item repetido: " + oPed:GetErro())
+
+    Fechar(lAbriu, "TSAGIPC")
+Return
+
+//-------------------------------------------------------------------
+// Suite: SagiPedVenda (INCLUI PEDIDO REAL - SOMENTE HOMOLOGACAO)
+//-------------------------------------------------------------------
+Static Function PayloadPV(cMedicao as Character, cProduto as Character) as Json
+    Local jPay  := JsonObject():New() as Json
+    Local jCab  := JsonObject():New() as Json
+    Local jItem := JsonObject():New() as Json
+
+    jCab["tipo"]               := "N"
+    jCab["cliente"]            := TST_CLIENTE
+    jCab["loja"]               := TST_LOJACLI
+    jCab["condicao_pagamento"] := TST_COND
+    jCab["natureza"]           := TST_NATUREZ
+    jCab["integra_balanca"]    := "N"
+    jCab["contrato"]           := "CTRTST"
+    jCab["medicao"]            := cMedicao
+    jItem["item"]        := "01"
+    jItem["produto"]     := cProduto
+    jItem["qtde"]        := 10
+    jItem["preco_venda"] := 10
+    jItem["tes"]         := TST_TES
+    jPay["cabecalho"] := jCab
+    jPay["itens"]     := {jItem}
+Return jPay
+
+User Function TSAGIPV()
+    Local lAbriu   := Abrir("TSAGIPV") as Logical
+    Local cMedicao := "TPV" + StrTran(Time(), ":", "") as Character
+    Local oPed     := SagiPedVenda():New() as Object
+    Local lOk      := .F. as Logical
+    Local jPay     as Json
+    Local jItem    as Json
+
+    lOk := oPed:Gerar(PayloadPV(cMedicao, TST_PRODPV))
+    Assert(lOk, "Gera PV valido. Erro: " + oPed:GetErro())
+    Assert(!Empty(oPed:GetNumero()), "Retorna numero do PV: " + oPed:GetNumero())
+
+    If lOk
+        DbSelectArea("SC5")
+        SC5->(DbSetOrder(1))
+        Assert(SC5->(DbSeek(xFilial("SC5") + oPed:GetNumero())), "PV existe na SC5")
+        Assert(AllTrim(SC5->C5_ZZCONT) == "CTRTST" .And. AllTrim(SC5->C5_ZZMED) == cMedicao, "Contrato e medicao gravados")
+        Assert(SC5->C5_XPEDEMB == "N", "C5_XPEDEMB = integra_balanca")
+        Assert("pedido de venda incluido" $ SC5->C5_ZZLOG, "C5_ZZLOG gravado")
+    EndIf
+
+    If lOk
+        oPed := SagiPedVenda():New()
+        Assert(!oPed:Gerar(PayloadPV(cMedicao, TST_PRODPV)), "Recusa contrato/medicao duplicado")
+        Assert(Left(oPed:GetErro(), 9) == "Duplicado", "Mensagem de duplicidade: " + oPed:GetErro())
+    EndIf
+
+    oPed := SagiPedVenda():New()
+    Assert(!oPed:Gerar(PayloadPV(cMedicao + "X", "PRODINEXIST")), "Recusa produto inexistente")
+    Assert(!Empty(oPed:GetErro()), "Erro do ExecAuto capturado: " + Left(oPed:GetErro(), 80))
+
+    jPay  := PayloadPV(cMedicao + "R", TST_PRODPV)
+    jItem := JsonObject():New()
+    jItem["item"]        := jPay["itens"][1]["item"]
+    jItem["produto"]     := jPay["itens"][1]["produto"]
+    jItem["qtde"]        := jPay["itens"][1]["qtde"]
+    jItem["preco_venda"] := jPay["itens"][1]["preco_venda"]
+    jItem["tes"]         := jPay["itens"][1]["tes"]
+    aAdd(jPay["itens"], jItem)
+    oPed := SagiPedVenda():New()
+    Assert(!oPed:Gerar(jPay), "Recusa itens repetidos")
+    Assert("repetido" $ oPed:GetErro(), "Mensagem de item repetido: " + oPed:GetErro())
+
+    Fechar(lAbriu, "TSAGIPV")
+Return
+
+//-------------------------------------------------------------------
+// Suite: EcotecClient
+//-------------------------------------------------------------------
+User Function TSAGIECO()
+    Local lAbriu := Abrir("TSAGIECO") as Logical
+    Local oEco   := EcotecClient():New() as Object
+    Local jResp  := JsonObject():New() as Json
+    Local aPeds  := {} as Array
+    Local jLong  := JsonObject():New() as Json
+    Local oSagiConfig := SagiConfig():New() as Object
+
+    // so testavel com MV_ZZECURL criado VAZIO (sem o parametro vale a URL default)
+    If Empty(oSagiConfig:EcotecUrl())
+        Assert(!oEco:Habilitado(), "MV_ZZECURL vazio deixa o cliente desabilitado")
+        Assert(Len(oEco:Buscar()) == 0 .And. Empty(oEco:GetErro()), "Desabilitado: Buscar retorna vazio sem erro")
+    EndIf
+
+    jResp:FromJson('{"PEDIDO":[{"Z5_FILIAL":"0101","Z5_MEDICAO":"51696","Z5_APROVADA":true,"Z5_MODNF":"nfs",' + ;
+        '"ITEM":[{"Z6_ITEM":"1","Z6_CONTRATO":"","Z6_PRODUTO":"SV0041"},{"Z6_ITEM":"2","Z6_CONTRATO":"7933"}]},' + ;
+        '"lixo",{"Z5_MEDICAO":"1","Z5_APROVADA":"N","ITEM":[]}]}')
+    aPeds := oEco:Converter(jResp)
+    Assert(Len(aPeds) == 2 .And. ValType(aPeds[1]["ITEM"]) == "A", "Converter extrai a lista 'PEDIDO' e descarta nao-objeto")
+    If Len(aPeds) == 2
+        Assert(oEco:Medicao(aPeds[1]) == "51696", "Medicao = Z5_MEDICAO")
+        Assert(oEco:Contrato(aPeds[1]) == "7933", "Contrato = primeiro Z6_CONTRATO preenchido")
+        Assert(oEco:ChaveDocto(aPeds[1]) == "7933/51696", "ChaveDocto = contrato/medicao")
+        Assert(oEco:Aprovada(aPeds[1]), "Z5_APROVADA true = aprovada")
+        Assert(!oEco:Aprovada(aPeds[2]), "Z5_APROVADA 'N' = nao aprovada")
+        Assert(oEco:ModeloNF(aPeds[1]) == "NFS", "ModeloNF = Z5_MODNF em maiusculas")
+        Assert(oEco:Entidade(aPeds[1]) == "SC5", "Z5_MODNF NFS = entidade SC5")
+        Assert(Empty(oEco:Entidade(aPeds[2])), "Z5_MODNF ausente = entidade em branco")
+    EndIf
+
+    jLong:FromJson('{"Z5_MEDICAO":"52576","Z5_MODNF":"XYZ","ITEM":[{"Z6_CONTRATO":"7781, 8377, 9000, 9001"}]}')
+    Assert(oEco:ChaveDocto(jLong) == "7781, 8377, 90/52576", "ChaveDocto corta o contrato e preserva a medicao")
+    Assert(Empty(oEco:Entidade(jLong)), "Z5_MODNF nao implementado = entidade em branco")
+
+    jResp := JsonObject():New()
+    jResp:FromJson('{"outra":1}')
+    Assert(Len(oEco:Converter(jResp)) == 0, "Converter tolera resposta sem 'PEDIDO'")
+
+    Fechar(lAbriu, "TSAGIECO")
+Return
+
+//-------------------------------------------------------------------
+// Suite: SAGIJOB (INCLUI PEDIDO REAL - SOMENTE HOMOLOGACAO)
+// Executa o Job SAGI (toda a fila P/R de origem SAGI; ECOTEC fica com o ECOTECJOB).
+// Nao rodar com o Schedule do SAGIJOB ativo: o LockByName faria o
+// ciclo do teste ser ignorado.
+//-------------------------------------------------------------------
+User Function TSAGIJOB()
+    Local lAbriu  := Abrir("TSAGIJOB") as Logical
+    Local oFila   := SagiFila():New() as Object
+    Local cOrdem  := "TJB" + StrTran(Time(), ":", "") as Character
+    Local jPay    := PayloadPC(cOrdem, TST_FORNECE) as Json
+    Local cIdOk   := "" as Character
+    Local cIdBad  := "" as Character
+    Local cIdEco  := "" as Character
+    Local cFilZZ0 := "" as Character
+
+    cIdOk  := oFila:Enfileirar(jPay:ToJson(), "SC7", "SAGI", TST_FIL, cOrdem)
+    cIdBad := oFila:Enfileirar('{"lixo"', "SC5", "SAGI", TST_FIL, "LIXO")
+    cIdEco := oFila:Enfileirar('{"lixo"', "SC5", "ECOTEC", TST_FIL, "LIXOECO")
+    If Empty(cIdOk) .Or. Empty(cIdBad) .Or. Empty(cIdEco)
+        Assert(.F., "Enfileirar falhou - suite interrompida")
+        Fechar(lAbriu, "TSAGIJOB")
+        Return
+    EndIf
+
+    U_SAGIJOB()
+
+    DbSelectArea("ZZ0")
+    ZZ0->(DbSetOrder(1))
+    cFilZZ0 := PadR(TST_FIL, TamSX3("ZZ0_FILIAL")[1])
+
+    If ZZ0->(DbSeek(cFilZZ0 + cIdOk))
+        Assert(ZZ0->ZZ0_STATUS == "I", "Registro valido integrado. Log: " + Left(ZZ0->ZZ0_LOGRET, 120))
+        Assert("Sucesso: Pedido SC7" $ ZZ0->ZZ0_LOGRET, "LOGRET com numero do PC")
+        Assert(!Empty(ZZ0->ZZ0_DTPROC) .And. !Empty(ZZ0->ZZ0_HRPROC), "Data/hora de processamento")
+    Else
+        Assert(.F., "Registro valido nao localizado na ZZ0")
+    EndIf
+
+    If ZZ0->(DbSeek(cFilZZ0 + cIdBad))
+        Assert(ZZ0->ZZ0_STATUS == "E" .And. "JSON invalido" $ ZZ0->ZZ0_LOGRET, "JSON invalido vira erro sem derrubar o lote")
+        Assert(ZZ0->ZZ0_TENTAT == 1, "Tentativas incrementada")
+    Else
+        Assert(.F., "Registro com JSON invalido nao localizado na ZZ0")
+    EndIf
+
+    // origem ECOTEC nao pertence ao SAGIJOB: continua pendente (removido em seguida)
+    If ZZ0->(DbSeek(cFilZZ0 + cIdEco))
+        Assert(ZZ0->ZZ0_STATUS == "P", "Registro de origem ECOTEC ignorado pelo SAGIJOB")
+        If RecLock("ZZ0", .F.)
+            ZZ0->(DbDelete())
+            ZZ0->(MsUnlock())
+        EndIf
+    Else
+        Assert(.F., "Registro de origem ECOTEC nao localizado na ZZ0")
+    EndIf
+
+    Fechar(lAbriu, "TSAGIJOB")
+Return

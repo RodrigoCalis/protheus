@@ -1,0 +1,39 @@
+#INCLUDE 'totvs.ch'
+#INCLUDE 'topconn.ch'
+#INCLUDE "tlpp-core.th"
+
+/*/{Protheus.doc} GravaAbastecimento
+Funcao para ExecAuto da rotina MNTA655 - Abastecimento Posto Interno (Inclusao).
+@type function
+@version 12.1.2410
+@author Cristiano Pedroni
+@since 17/06/2025
+@return lRet,cErroExAuto,nRecnoTQN
+/*/
+
+User Function GravaAbastecimento(cGrupo,cFil,aAbast,lRet,cErroExAuto,nRecnoTQN)
+
+	Local aLog             := {}
+	Local nOpc             := 3
+
+	Default lRet           := .T.
+	Default cErroExAuto    := ""
+	Default nRecnoTQN      := 0
+	Default aAbast         := {}
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+
+	MSExecAuto( { | v, x, y | MNTA655( v, x, y ) }, , aAbast, nOpc )
+
+	IF lMsErroAuto
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	Else
+		nRecnoTQN := TQN->(Recno())
+	EndIF
+
+Return(lRet,cErroExAuto,nRecnoTQN)
+

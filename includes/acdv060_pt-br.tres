@@ -1,0 +1,68 @@
+0001#STR0001#ALL#Selecione:
+0002#STR0002#ALL#Nota de Entrada
+0003#STR0003#ALL#Producao
+0004#STR0004#ALL#Enderecamento
+0005#STR0005#ALL#Nota 
+0006#STR0006#ALL#Forn.
+0007#STR0007#ALL#Qtde.
+0008#STR0008#ALL#Documento 
+0009#STR0009#ALL#Etiqueta
+0010#STR0010#ALL#Produto
+0011#STR0011#ALL#Endereco
+0012#STR0012#ALL#Saindo perdera o que foi lido, confirma saida?
+0013#STR0013#ALL#ATENCAO
+0014#STR0014#ALL#Nota nao encontrada
+0015#STR0015#ALL#AVISO
+0016#STR0016#ALL#Documento nao encontrado
+0017#STR0017#ALL#Etiqueta invalida.
+0018#STR0018#ALL#Produto ja foi lido.
+0019#STR0019#ALL#Produto ja foi enderecado.
+0020#STR0020#ALL#Produto nao conferido
+0021#STR0021#ALL#Nao tem saldo a distribuir
+0022#STR0022#ALL#Endereco nao encontrado
+0023#STR0023#ALL#Endereco bloqueado
+0024#STR0024#ALL#Confirma etiqueta de endereco?
+0025#STR0025#ALL#Aguarde...
+0026#STR0026#ALL#Falha no processo de distribuicao.
+0027#STR0027#ALL#ERRO
+0028#STR0028#ALL#Etiqueta
+0029#STR0029#ALL#Produto
+0030#STR0030#ALL#Quantidade
+0031#STR0031#ALL#CTRL+I Informacao CTRL+X Estorno CTRL+A Ajuda
+0032#STR0032#ALL#AJUDA
+0033#STR0033#ALL#Estorno da Leitura
+0034#STR0034#ALL#Qtde. 
+0035#STR0035#ALL#Etiqueta:
+0036#STR0036#ALL#Etiqueta nao encontrada
+0037#STR0037#ALL#Confirma o estorno desta Etiqueta?
+0038#STR0038#ALL#Etiqueta invalida
+0039#STR0039#ALL#Lote
+0040#STR0040#ALL#SubLote
+0041#STR0041#ALL#Lote invalido
+0042#STR0042#ALL#Saldo insuficiente
+0043#STR0043#ALL#Envio C.Q.
+0044#STR0044#ALL#Endereco invalido
+0045#STR0045#ALL#Informacoes
+0046#STR0046#ALL#Estorno
+0047#STR0047#ALL#Etiqueta invalida, Produto pertence a um Pallet
+0048#STR0048#ALL#Etiqueta invalida, armazem diferente!
+0049#STR0049#ALL#nao encontrou o tm no SF5
+0050#STR0050#ALL#O local padrao para o armazem de processo nao esta preenchido - MV_LOCPROC
+0051#STR0051#ALL#Semaforo fechado para o numseq 
+0052#STR0052#ALL#   Aguarde...
+0053#STR0053#ALL#   Preparando
+0054#STR0054#ALL#enderecamento...
+0055#STR0055#ALL#Numero de Serie ja foi lido para esse produto
+0056#STR0056#ALL#Sem Documento
+0057#STR0057#ALL#Esse numero de serie ja foi lido para esse produto
+0058#STR0058#ALL#A nota fiscal: 
+0059#STR0059#ALL# ainda nao foi conferida!
+0060#STR0060#ALL#A etiqueta está sendo utilizada por outro operador.
+0061#STR0061#ALL#Tabela
+0062#STR0062#ALL#Ordem
+0063#STR0063#ALL#Chave
+0064#STR0064#ALL#Indice obrigatorio
+0065#STR0065#ALL#Armazem
+0066#STR0066#ALL#Serie
+0067#STR0067#ALL#Armazem nao existe
+0068#STR0068#ALL# ou Etiqueta 

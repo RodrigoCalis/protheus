@@ -1,0 +1,54 @@
+#include "totvs.ch"
+#include "fwmvcdef.ch"
+#include "tlpp-core.th"
+
+namespace ecoprimos.sagi.mvc.filiais
+
+/*/{Protheus.doc} ZZ3CAD
+Cadastro De/Para de Filiais Protheus x SAGI (tabela ZZ3).
+Chamada no menu: ecoprimos.sagi.mvc.filiais.u_ZZ3CAD
+@type user function
+@author Gustavo
+@since 06/10/2026
+/*/
+User Function ZZ3CAD()
+    Local oBrowse
+
+    aRotina := ecoprimos.sagi.mvc.filiais.u_MenuDef()
+
+    oBrowse := FWMBrowse():New()
+    oBrowse:SetAlias("ZZ3")
+    oBrowse:SetDescription("De/Para Filiais Protheus x SAGI")
+    oBrowse:Activate()
+Return
+
+User Function MenuDef()
+    Local aRotina := {}
+
+    ADD OPTION aRotina TITLE "Pesquisar"  ACTION "PesqBrw"                                   OPERATION 1 ACCESS 0
+    ADD OPTION aRotina TITLE "Visualizar" ACTION "VIEWDEF.ecoprimos.sagi.mvc.filiais.ZZ3CAD" OPERATION 2 ACCESS 0
+    ADD OPTION aRotina TITLE "Incluir"    ACTION "VIEWDEF.ecoprimos.sagi.mvc.filiais.ZZ3CAD" OPERATION 3 ACCESS 0
+    ADD OPTION aRotina TITLE "Alterar"    ACTION "VIEWDEF.ecoprimos.sagi.mvc.filiais.ZZ3CAD" OPERATION 4 ACCESS 0
+    ADD OPTION aRotina TITLE "Excluir"    ACTION "VIEWDEF.ecoprimos.sagi.mvc.filiais.ZZ3CAD" OPERATION 5 ACCESS 0
+Return aRotina
+
+User Function ModelDef()
+    Local oStruZZ3 := FWFormStruct(1, "ZZ3")
+    Local oModel   := MPFormModel():New("ZZ3CADM")
+
+    oModel:AddFields("ZZ3MASTER", /*cOwner*/, oStruZZ3)
+    oModel:SetPrimaryKey({"ZZ3_FILIAL", "ZZ3_FILSAG"})
+    oModel:SetDescription("De/Para Filiais Protheus x SAGI")
+    oModel:GetModel("ZZ3MASTER"):SetDescription("De/Para Filial")
+Return oModel
+
+User Function ViewDef()
+    Local oModel   := FWLoadModel("ecoprimos.sagi.mvc.filiais.ZZ3CAD")
+    Local oStruZZ3 := FWFormStruct(2, "ZZ3")
+    Local oView    := FWFormView():New()
+
+    oView:SetModel(oModel)
+    oView:AddField("VIEW_ZZ3", oStruZZ3, "ZZ3MASTER")
+    oView:CreateHorizontalBox("TELA", 100)
+    oView:SetOwnerView("VIEW_ZZ3", "TELA")
+Return oView

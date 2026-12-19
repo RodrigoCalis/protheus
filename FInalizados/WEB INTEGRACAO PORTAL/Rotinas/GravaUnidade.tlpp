@@ -1,0 +1,36 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} GravaUnidade
+Funcao para ExecAuto da rotina QIEA030 - Cadastro de Unidade de Medida (Inclusao).
+@type function
+@author Cristiano Pedroni
+@since 23/04/2024
+@version 1.0
+@return lRet,cErroExAuto
+/*/
+
+User Function GravaUnidade(aUnidade,nOpc,lRet,cErroExAuto)
+
+	Local aArea         := lj7GetArea({"SAH"})
+	Local aLog          := {}
+
+	Default lRet        := .T.
+	Default cErroExAuto := ""
+
+	Private lMsErroAuto    := .F.
+	Private lMsHelpAuto    := .T.
+	Private lAutoErrNoFile := .T.
+
+	MSExecAuto({|x,y| QIEA030(x,y)}, aUnidade, 3)
+
+	IF lMsErroAuto
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	EndIF
+
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto)

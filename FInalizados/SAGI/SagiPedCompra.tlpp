@@ -1,0 +1,331 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} SagiPedCompra
+Gera Pedido de Compra (MATA121) a partir do payload SAGI (Ordem de Pesagem).
+Regras: duplicidade por filial+ordem+ticket (ticket por item); condicao = A2_COND -> MV_ZZSGCND.
+Deve ser chamada com cFilAnt ja posicionado na filial de destino.
+@type class
+/*/
+Class SagiPedCompra
+    Private Data cErro   as Character
+    Private Data cNumero as Character
+
+    Public Method New() Constructor
+    Public Method Gerar(jPay as Json) as Logical
+    Public Method GetErro() as Character
+    Public Method GetNumero() as Character
+    Private Method PedidoExistente(cOrdem as Character, cTicket as Character) as Character
+    Private Method CondicaoPagamento(cFornece as Character, cLoja as Character) as Character
+    Private Method CentroCusto(cProd as Character, cCCPadrao as Character) as Character
+    Private Method CampoItemSagi(jItem as Json, cTag as Character, cCampo as Character, aLinha as Array, cErro as Character) as Logical
+EndClass
+
+Method New() Class SagiPedCompra
+    ::cErro   := ""
+    ::cNumero := ""
+Return Self
+
+Method GetErro() as Character Class SagiPedCompra
+Return ::cErro
+
+Method GetNumero() as Character Class SagiPedCompra
+Return ::cNumero
+
+Method Gerar(jPay as Json) as Logical Class SagiPedCompra
+    Local jCab     := jPay["cabecalho"] as Json
+    Local aItensJs := jPay["itens"] as Array
+    Local cFornece := "" as Character
+    Local cLoja    := "" as Character
+    Local cOrdem   := PadR(U_JsonStr(jCab, "ordem_pesagem"), TamSX3("C7_ZZORDEM")[1]) as Character
+    // ticket_pesagem agora vem por item; o do cabecalho fica apenas como fallback (payload antigo)
+    Local cTckCab  := AllTrim(U_JsonStr(jCab, "ticket_pesagem")) as Character
+    Local cTicket  := "" as Character
+    Local nTamTck  := TamSX3("C7_ZZTICKE")[1] as Numeric
+    Local aTickets := {} as Array
+    Local cLog     := U_TextoLogPedido("compra") as Character
+    Local cObsMed  := U_JsonStr(jCab, "Z5_OBSMEDIC") as Character
+    // Observacao do pedido (texto livre): truncada no tamanho do campo C7_OBS
+    Local cObsPed  := Left(U_JsonStr(jCab, "obspedido"), TamSX3("C7_OBS")[1]) as Character
+    // Tipo de frete (C7_TPFRETE): opcional; o valor (C/F/T/R/D/S) e validado pelo proprio MATA121
+    Local cTpFrete := Upper(AllTrim(U_JsonStr(jCab, "tipoFrete"))) as Character
+    Local nTamFrt  := TamSX3("C7_TPFRETE")[1] as Numeric
+    Local cCond    := "" as Character
+    Local cNum     := "" as Character
+    Local cExiste  := "" as Character
+    Local cItem    := "" as Character
+    Local cProd    := "" as Character
+    Local cErroCpo := "" as Character
+    Local ctickitem    := "" as Character
+    Local aUsados  := {} as Array
+    Local aCab     := {} as Array
+    Local aItens   := {} as Array
+    Local aLinha   := {} as Array
+    Local nI       := 0 as Numeric
+    Local nQtde    := 0 as Numeric
+    Local nPreco   := 0 as Numeric
+    Local nStack   := 0 as Numeric
+	local cC7CC	:= allTrim( superGetMV( "MV_ZZPCCTC" , .F. , "54905" ) ) as character
+	local cC7Local	:= allTrim( superGetMV( "MV_ZZC7LOC" , .F. , "01" ) ) as character
+
+    Private lMsErroAuto    := .F.
+    Private lMsHelpAuto    := .T.
+    Private lAutoErrNoFile := .T.
+
+    ::cErro   := ""
+    ::cNumero := ""
+
+    If Empty(cOrdem)
+        ::cErro := "ordem_pesagem nao informada"
+        Return .F.
+    EndIf
+
+    If Len(cTpFrete) > nTamFrt
+        ::cErro := "Tipo de frete '" + cTpFrete + "' excede o tamanho do campo C7_TPFRETE (" + cValToChar(nTamFrt) + ")"
+        Return .F.
+    EndIf
+
+    // Ticket de pesagem de cada item (pode variar entre itens): item -> cabecalho
+    For nI := 1 To Len(aItensJs)
+        cTicket := AllTrim(U_JsonStr(aItensJs[nI], "ticket_pesagem"))
+        If Empty(cTicket)
+            cTicket := cTckCab
+        EndIf
+        If Len(cTicket) > nTamTck
+            ::cErro := "Item " + cValToChar(nI) + ": ticket_pesagem '" + cTicket + ;
+                       "' excede o tamanho do campo C7_ZZTICKE (" + cValToChar(nTamTck) + ")"
+            Return .F.
+        EndIf
+        aAdd(aTickets, PadR(cTicket, nTamTck))
+    Next nI
+
+    // Duplicidade por filial+ordem+ticket, verificada para cada ticket do payload
+    For nI := 1 To Len(aTickets)
+        cExiste := ::PedidoExistente(cOrdem, aTickets[nI])
+        If !Empty(cExiste)
+            ::cErro := "Duplicado: ja existe o pedido de compra " + cExiste + ;
+                       " para ordem/ticket " + AllTrim(cOrdem) + "/" + AllTrim(aTickets[nI])
+            Return .F.
+        EndIf
+    Next nI
+
+    // Fornecedor pelo CNPJ do cabecalho; sem CNPJ, pelas tags fornecedor/loja
+    If !U_CodLojaPorCnpj(jCab, "SA2", "fornecedor", @cFornece, @cLoja, @cErroCpo)
+        ::cErro := cErroCpo
+        Return .F.
+    EndIf
+    cFornece := PadR(cFornece, TamSX3("C7_FORNECE")[1])
+    cLoja    := PadR(cLoja, TamSX3("C7_LOJA")[1])
+
+    cCond := ::CondicaoPagamento(cFornece, cLoja)
+    If Empty(cCond)
+        Return .F.
+    EndIf
+
+    // Itens montados antes do numero: erro de payload nao consome numeracao SXE
+    // SC7 nao tem cabecalho fisico: dados de pesagem e log vao em cada item
+    For nI := 1 To Len(aItensJs)
+        cItem := U_ItemFormatado(U_JsonStr(aItensJs[nI], "item"), "C7_ITEM", nI)
+        If aScan(aUsados, cItem) > 0
+            ::cErro := "Item " + cItem + " repetido no payload (itens devem ter numeracao unica)"
+            Return .F.
+        EndIf
+        aAdd(aUsados, cItem)
+
+        // Produto: produtoPai -> B1_ZZCODSG; sem produtoPai, produto -> B1_COD
+        If !U_ProdutoItem(aItensJs[nI], "C7_PRODUTO", @cProd, @cErroCpo)
+            ::cErro := "Item " + cItem + ": " + cErroCpo
+            Return .F.
+        EndIf
+
+        nQtde  := U_JsonNum(aItensJs[nI], "qtde")
+        nPreco := U_JsonNum(aItensJs[nI], "preco_unitario")
+        ctickitem := U_JsonNum(aItensJs[nI], "ticket_pesagem")
+        aLinha := {}
+        aAdd(aLinha, {"C7_ITEM"   , cItem, Nil})
+        aAdd(aLinha, {"C7_PRODUTO", cProd, Nil})
+        aAdd(aLinha, {"C7_QUANT"  , nQtde , Nil})
+        aAdd(aLinha, {"C7_PRECO"  , nPreco, Nil})
+        aAdd(aLinha, {"C7_TOTAL"  , NoRound(nQtde * nPreco, TamSX3("C7_TOTAL")[2]), Nil})
+        aAdd(aLinha, {"C7_ZZORDEM", cOrdem , Nil})
+        aAdd(aLinha, {"C7_ZZLOG"  , cLog   , Nil})
+        aAdd(aLinha, {"C7_ZZTICKE", ctickitem , Nil})
+        // Centro de custo: B1_CC do produto; se vazio, MV_ZZPCCTC
+        aAdd(aLinha, {"C7_CC"     , ::CentroCusto(cProd, cC7CC), Nil})
+		aAdd(aLinha, {"C7_LOCAL" , cC7Local, Nil})
+        // Observacao da medicao (memo, vem no cabecalho): replicada em cada item se informada
+        If !Empty(cObsMed)
+            aAdd(aLinha, {"C7_ZOBSMED", cObsMed, Nil})
+        EndIf
+        // Observacao do pedido (vem no cabecalho): replicada em cada item se informada
+        If !Empty(cObsPed)
+            aAdd(aLinha, {"C7_OBS", cObsPed, Nil})
+        EndIf
+        // Campos SAGI opcionais (TIPO_PRO/CODSAGI/PRODSAGI/Z6_CODSERV): so entram na linha se informados
+        If !U_CamposSagiItem(aItensJs[nI], jCab, "C7", @aLinha, @cErroCpo)
+            ::cErro := "Item " + cItem + ": " + cErroCpo
+            Return .F.
+        EndIf
+        // Produto SAGI do item: codsagiprod -> C7_ZCODSAG / descprodsagi -> C7_ZDESPRO (so se informados)
+        If !::CampoItemSagi(aItensJs[nI], "codsagiprod", "C7_ZCODSAG", @aLinha, @cErroCpo) .Or. ;
+           !::CampoItemSagi(aItensJs[nI], "descprodsagi", "C7_ZDESPRO", @aLinha, @cErroCpo)
+            ::cErro := "Item " + cItem + ": " + cErroCpo
+            Return .F.
+        EndIf
+        aAdd(aItens, aLinha)
+    Next nI
+
+    nStack := GetSX8Len()
+    cNum   := U_ProximoNumero("SC7", "C7_NUM")
+
+    aAdd(aCab, {"C7_NUM"    , cNum     , Nil})
+    aAdd(aCab, {"C7_EMISSAO", dDataBase, Nil})
+    aAdd(aCab, {"C7_FORNECE", cFornece , Nil})
+    aAdd(aCab, {"C7_LOJA"   , cLoja    , Nil})
+    aAdd(aCab, {"C7_COND"   , cCond    , Nil})
+    aAdd(aCab, {"C7_FILENT" , cFilAnt  , Nil})
+    // Tipo de frete: so entra se informado. No ExecAuto o MATA121 le C7_TPFRETE do cabecalho
+    // (RetTipoFrete) e grava em todos os itens; ausente/branco = padrao do MATA121
+    If !Empty(cTpFrete)
+        aAdd(aCab, {"C7_TPFRETE", PadR(cTpFrete, nTamFrt), Nil})
+    EndIf
+
+    MSExecAuto({|x, y, z| MATA121(x, y, z)}, aCab, aItens, 3)
+
+    If lMsErroAuto
+        U_FinalizarSX8(nStack, .F.)
+        ::cErro := U_ErroExecAuto()
+        Return .F.
+    EndIf
+
+    U_FinalizarSX8(nStack, .T.)
+
+    // A gravacao do MATA121 pode trocar o numero se ja usado: le o numero realmente gravado
+    If Len(aTickets) > 0
+        ::cNumero := ::PedidoExistente(cOrdem, aTickets[1])
+    EndIf
+    If Empty(::cNumero)
+        ::cNumero := cNum
+    EndIf
+Return .T.
+
+/*/{Protheus.doc} PedidoExistente
+Numero do PC ja gerado para a ordem/ticket na filial corrente ("" se nao existir).
+Valores vem do JSON externo: sempre via bind (FWExecStatement).
+/*/
+Method PedidoExistente(cOrdem as Character, cTicket as Character) as Character Class SagiPedCompra
+    Local cQuery := "" as Character
+    Local cAlias := "" as Character
+    Local cNum   := "" as Character
+    Local oStmt  as Object
+
+    cQuery := "SELECT C7_NUM FROM " + RetSqlName("SC7") + ;
+              " WHERE C7_FILIAL = ? AND C7_ZZORDEM = ? AND C7_ZZTICKE = ? AND D_E_L_E_T_ = ' '"
+
+    oStmt := FWExecStatement():New(cQuery)
+    oStmt:SetString(1, xFilial("SC7"))
+    oStmt:SetString(2, cOrdem)
+    oStmt:SetString(3, cTicket)
+    cAlias := oStmt:OpenAlias()
+
+    If !(cAlias)->(Eof())
+        cNum := AllTrim((cAlias)->C7_NUM)
+    EndIf
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+Return cNum
+
+/*/{Protheus.doc} CondicaoPagamento
+A2_COND do fornecedor; se vazio, MV_ZZSGCND. Preenche ::cErro quando nao resolve.
+/*/
+Method CondicaoPagamento(cFornece as Character, cLoja as Character) as Character Class SagiPedCompra
+    Local aArea := FWGetArea() as Array
+    Local cCond := "" as Character
+    Local aAreaSA2 as Array
+    Local oSagiConfig as Object
+
+    DbSelectArea("SA2")
+    aAreaSA2 := SA2->(FWGetArea())
+    SA2->(DbSetOrder(1))
+    If !SA2->(DbSeek(xFilial("SA2") + cFornece + cLoja))
+        ::cErro := "Fornecedor " + AllTrim(cFornece) + "/" + AllTrim(cLoja) + " nao cadastrado"
+    Else
+        cCond := SA2->A2_COND
+        If Empty(cCond)
+            oSagiConfig := SagiConfig():New()
+            cCond       := oSagiConfig:CondPagPadrao()
+        EndIf
+        If Empty(cCond)
+            ::cErro := "Condicao de pagamento nao definida para o fornecedor " + ;
+                       AllTrim(cFornece) + "/" + AllTrim(cLoja) + " (A2_COND e MV_ZZSGCND vazios)"
+        EndIf
+    EndIf
+
+    FWRestArea(aAreaSA2)
+    FWRestArea(aArea)
+Return cCond
+
+/*/{Protheus.doc} CentroCusto
+Centro de custo do item: B1_CC do produto; se vazio (ou produto nao encontrado),
+retorna o padrao recebido (MV_ZZPCCTC).
+@param cProd, Character, Codigo do produto (B1_COD)
+@param cCCPadrao, Character, Centro de custo padrao (MV_ZZPCCTC)
+@return Character, Centro de custo a gravar em C7_CC
+/*/
+Method CentroCusto(cProd as Character, cCCPadrao as Character) as Character Class SagiPedCompra
+    Local aArea    := FWGetArea() as Array
+    Local cCC      := "" as Character
+    Local aAreaSB1 as Array
+
+    DbSelectArea("SB1")
+    aAreaSB1 := SB1->(FWGetArea())
+    SB1->(DbSetOrder(1))
+    If SB1->(DbSeek(xFilial("SB1") + PadR(cProd, TamSX3("B1_COD")[1])))
+        cCC := AllTrim(SB1->B1_CC)
+    EndIf
+
+    If Empty(cCC)
+        cCC := cCCPadrao
+    EndIf
+
+    FWRestArea(aAreaSB1)
+    FWRestArea(aArea)
+Return cCC
+
+/*/{Protheus.doc} CampoItemSagi
+Grava a tag do item do payload no campo da SC7 informado, somente se a tag vier preenchida.
+Se o campo ja estiver na linha (ex.: C7_ZCODSAG via tag CODSAGI em CamposSagiItem), o valor
+e substituido, evitando campo duplicado no ExecAuto.
+@param jItem, Json, Item do payload
+@param cTag, Character, Nome da tag no item (ex.: "codsagiprod")
+@param cCampo, Character, Campo da SC7 (ex.: "C7_ZCODSAG")
+@param aLinha, Array, (referencia) Linha do item no formato ExecAuto
+@param cErro, Character, (referencia) Mensagem de erro
+@return Logical, .F. quando o valor excede o tamanho do campo
+/*/
+Method CampoItemSagi(jItem as Json, cTag as Character, cCampo as Character, aLinha as Array, cErro as Character) as Logical Class SagiPedCompra
+    Local cValor := AllTrim(U_JsonStr(jItem, cTag)) as Character
+    Local nTam   := 0 as Numeric
+    Local nPos   := 0 as Numeric
+
+    If Empty(cValor)
+        Return .T.
+    EndIf
+
+    nTam := TamSX3(cCampo)[1]
+    If Len(cValor) > nTam
+        cErro := cTag + " '" + cValor + "' excede o tamanho do campo " + cCampo + ;
+                 " (" + cValToChar(nTam) + ")"
+        Return .F.
+    EndIf
+
+    nPos := aScan(aLinha, {|x| AllTrim(x[1]) == cCampo})
+    If nPos > 0
+        aLinha[nPos][2] := PadR(cValor, nTam)
+    Else
+        aAdd(aLinha, {cCampo, PadR(cValor, nTam), Nil})
+    EndIf
+Return .T.

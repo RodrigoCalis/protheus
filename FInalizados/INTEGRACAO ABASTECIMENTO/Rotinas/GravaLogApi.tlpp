@@ -1,0 +1,74 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+#DEFINE ALIAS_FORM    "ZZ2"
+#DEFINE ID_MODEL_FORM "ID_MODEL_FORM" + ALIAS_FORM
+
+/*/{Protheus.doc} GravaLogApi
+Funcao para gravar os Logs da integracao API - FON Prime x Protheus (tabela ZZ2).
+@type function
+@author Cristiano Pedroni
+@since 13/06/2025
+@version 1.0
+@return lRet
+/*/
+
+User Function GravaLogApi(oJsonAbast,lRet,cErroExAuto)
+
+	Local aArea         := lj7GetArea({"ZZ2"})
+	Local aDadosZZ2     := {}
+	Local aLog          := {}
+	Local cTime         := Time()
+	Local dData         := Date()
+	Local nOpc          := 3
+	Local cId           := ""
+	Local cFilAbast     := ""
+	Local cFilAntBkp    := cFilAnt
+	Local i
+
+	Default lRet        := .T.
+	Default cErroExAuto := ""
+
+	Private lMsErroAuto := .F.
+
+	For i := 1 to Len(oJsonAbast)
+
+		aDadosZZ2 := {}
+		cId       := FWUUIDV4()
+		cFilAbast := oJsonAbast[i]:GetJsonObject( 'filial' )
+		If cFilAnt != cFilAbast
+			cFilAnt := cFilAbast
+		EndIf
+		aadd(aDadosZZ2, {"ZZ2_FILIAL", cFilAbast                                        , Nil}) // filial
+		aadd(aDadosZZ2, {"ZZ2_INT"   , oJsonAbast[i]:GetJsonObject( 'int' )             , Nil}) // integracao
+		aadd(aDadosZZ2, {"ZZ2_BEM"   , oJsonAbast[i]:GetJsonObject( 'codigo_bem' )      , Nil}) // codigo do Bem
+		aadd(aDadosZZ2, {"ZZ2_PLACA" , oJsonAbast[i]:GetJsonObject( 'placa' )           , Nil}) // placa do veiculo
+		aadd(aDadosZZ2, {"ZZ2_PROCES", oJsonAbast[i]:GetJsonObject( 'id_process' )      , Nil}) // Id Process
+		aadd(aDadosZZ2, {"ZZ2_COMB"  , oJsonAbast[i]:GetJsonObject( 'codigo_comb' )     , Nil}) // codigo do combustivel
+		aadd(aDadosZZ2, {"ZZ2_DSCOMB", oJsonAbast[i]:GetJsonObject( 'nome_comb' )       , Nil}) // nome do combustivel
+		aadd(aDadosZZ2, {"ZZ2_CONT"  , oJsonAbast[i]:GetJsonObject( 'hodometro' )       , Nil}) // contador do veiculo
+		aadd(aDadosZZ2, {"ZZ2_ABADAT", STOD(oJsonAbast[i]:GetJsonObject( 'data_abast' )), Nil}) // data abastecimento
+		aadd(aDadosZZ2, {"ZZ2_ABAHOR", oJsonAbast[i]:GetJsonObject( 'hora_abast' )      , Nil}) // hora abastecimento
+		aadd(aDadosZZ2, {"ZZ2_QUANT",  oJsonAbast[i]:GetJsonObject( 'quantidade' )      , Nil}) // quantidade
+		aadd(aDadosZZ2, {"ZZ2_JSON"  , oJsonAbast[i]:GetJsonObject( 'json' )            , Nil}) // Json
+		aadd(aDadosZZ2, {"ZZ2_ID"    , cId                                              , Nil}) // ID abastecimento
+		aadd(aDadosZZ2, {"ZZ2_INTDAT", dData                                            , Nil}) // data integracao
+		aadd(aDadosZZ2, {"ZZ2_INTHOR", cTime                                            , Nil}) // hora integracao
+
+		aDadosZZ2 := FWVetByDic(aDadosZZ2, "ZZ2")
+
+		MSExecAuto({|x,y| u_LOGAPIABAST(x,y)}, aDadosZZ2, nOpc)
+
+		If lMsErroAuto .and. !(lJob)
+			aLog        := GetAutoGRLog()
+			cErroExAuto := u_GetLogRotAuto(aLog)
+			lRet        := .F.
+		EndIf
+
+	Next i
+
+	cFilAnt := cFilAntBkp
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto)

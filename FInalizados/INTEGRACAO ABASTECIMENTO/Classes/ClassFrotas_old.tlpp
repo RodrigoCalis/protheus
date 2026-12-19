@@ -1,0 +1,524 @@
+#INCLUDE "totvs.ch"
+#INCLUDE "protheus.ch"
+#INCLUDE "topconn.ch"
+
+#DEFINE ENTER  "<br>"
+
+/*/{Protheus.doc} ClassFrotas
+Classe para retorno dos dados do modulo Gestao de Frotas.
+@type class
+@version 12.1.2410
+@author Cristiano Pedroni
+@since 17/06/2025
+@return Nil
+/*/
+
+Class ClassFrotas
+
+	data cFil      as character
+	data cChaveZZ2 as character
+	data aDadosZZ2 as array
+
+	public method New() CONSTRUCTOR
+	public method GetAbastecimento()
+	public method GetFilial()
+	public method GetPosto()
+	public method GetCombustivel()
+	public method GetTanque()
+	public method GetBomba()
+	public method ValidaDataHoraAbastecimento()
+	public method AtualizaHoraAbastecimento()
+	public method ValidaAbastecimentoZZ2()
+	public method GetDadosAbastecimentoErro()
+
+EndClass
+
+/*
+Método Construtor da classe.
+*/
+Method New(cFil,aDadosZZ2,cChaveZZ2) Class ClassFrotas
+
+	::cFil      := cFil
+	::aDadosZZ2 := aDadosZZ2
+	::cChaveZZ2 := cChaveZZ2
+
+Return
+
+/*
+Método retorna o JSON com os dados do Abastecimento Posto Interno (Tabela ZZ2).
+*/
+Method GetAbastecimento(cFil) Class ClassFrotas
+
+	Local aArea           := lj7GetArea({"ZZ2","ST9","TQF","TQI","TQJ","TQM","SB2"})
+	Local cMotorista      := GetNewPar("ZZ_INTAB04","000001")   // Informar o Código do Motorista integracao Abastecimento
+	Local nParValorUnit   := GetNewPar("ZZ_INTAB05",1.00)       // Informar o Valor Unitário integracao Abastecimento
+	Local cFilIntegracao  := GetNewPar("ZZ_INTAB07","0201")     // Informar as Filiais de Integracao Abastecimento
+	Local dDataCorte      := GetNewPar("ZZ_INTAB08","20250804") // Informar a data corte para integrar abastecimento
+	Local oJson           := JsonObject():New()
+	Local oJsonZZ2        := JsonObject():New()
+	Local oDados          := JsonObject():New()
+	Local oItens          := Nil
+	Local aJson           := {}
+	Local cQuery          := ""
+	Local cJson           := ""
+	Local dDataAbast      := ""
+	Local cHoraAbast      := ""
+	Local cFilAbast       := ""
+	Local cCnpj           := ""
+	Local cCodBem         := ""
+	Local cCombustivel    := ""
+	Local cPlaca          := ""
+	Local cPosto          := ""
+	Local cTanque         := ""
+	Local cBomba          := ""
+	Local cIntTanque      := ""
+	Local cIntBomba       := ""
+	Local cIntCombustivel := ""
+	Local cLojaPosto      := ""
+	Local nRecnoZZ2       := 0
+	Local nQuant          := 0
+	Local nHodometro      := 0
+	Local nCustoSB2       := 0
+	Local nVlUnit         := 0
+
+	cFilIntegracao := FormatIn(cFilIntegracao,",")
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	ZZ2_FILIAL AS FILIAL_ZZ2, " + CRLF
+	cQuery += " 	ZZ2.R_E_C_N_O_ AS RECNO_ZZ2, " + CRLF
+	cQuery += " 	ZZ2_ABAHOR AS HORA_ABAST, " + CRLF
+	cQuery += " 	ISNULL(CONVERT(VARCHAR(8000), CONVERT(BINARY(8000), ZZ2_JSON)), '') AS JSON_ZZ2 " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("ZZ2") + " ZZ2 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL IN " + cFilIntegracao + " " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL = " + cFil + " " + CRLF
+	cQuery += " 	AND ZZ2_ABADAT >= '" + dDataCorte + "'" + CRLF
+	cQuery += " 	AND ZZ2_INTSTA IN ('P','E','R') " + CRLF
+	cQuery += " 	AND ZZ2.D_E_L_E_T_ = '' " + CRLF
+	cQuery += " ORDER BY " + CRLF
+	cQuery += " 	ZZ2_FILIAL, " + CRLF
+	cQuery += " 	ZZ2_BEM, " + CRLF
+	cQuery += " 	ZZ2_ABADAT, " + CRLF
+	cQuery += " 	ZZ2_ABAHOR " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetAbastecimento_" + cFil + ".sql",cQuery)
+
+	If Select("QRYZZ2") <> 0
+		QRYZZ2->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYZZ2" New
+
+	If QRYZZ2->(!Eof())
+
+		While QRYZZ2->(!Eof())
+
+			nRecnoZZ2  := QRYZZ2->RECNO_ZZ2
+			cFilAbast  := QRYZZ2->FILIAL_ZZ2
+			cJson      := QRYZZ2->JSON_ZZ2
+			cHoraAbast := QRYZZ2->HORA_ABAST
+
+			oJsonZZ2:FromJson(cJson)
+			oItens    := oJsonZZ2:GetJsonObject( 'data' )
+
+			cPlaca          := oItens[1]:GetJsonObject( 'Plate' )
+			cIntTanque      := AllTrim(cValToChar(oItens[1]:GetJsonObject( 'Tank_id' )))
+			cIntBomba       := AllTrim(cValToChar(oItens[1]:GetJsonObject( 'Pump' )))
+			cIntCombustivel := AllTrim(cValToChar(oItens[1]:GetJsonObject( 'Product_code' )))
+			dDataAbast      := STRTRAN(SUBSTR(oItens[1]:GetJsonObject( 'Timestamp' ),1,10),"-","")
+			//cHoraAbast      := SUBSTR(oItens[1]:GetJsonObject( 'Timestamp' ),12,5)
+			nQuant          := oItens[1]:GetJsonObject( 'Quantity' )
+			nHodometro      := oItens[1]:GetJsonObject( 'Odometer' )
+			cCodBem := ::GetFilial(cFil,cPlaca)
+			::GetPosto(cFil,@cCnpj,@cPosto,@cLojaPosto)
+			cCombustivel := ::GetCombustivel(cFil,cIntCombustivel)
+			::GetTanque(cFil,cPosto,cLojaPosto,cCombustivel,cIntTanque,@cTanque,@nCustoSB2)
+			cBomba       := ::GetBomba(cFil,cPosto,cLojaPosto,cTanque,cIntBomba)
+			nVlUnit := IIF(nCustoSB2 > 0, nCustoSB2, nParValorUnit)
+
+			oDados                   := JsonObject():New()
+			oDados["filial"]         := cFil
+			oDados["placa"]          := cPlaca
+			oDados["frota"]          := cCodBem
+			oDados["cnpj"]           := cCnpj
+			oDados["combustivel"]    := cCombustivel
+			oDados["data_abast"]     := dDataAbast
+			oDados["hora_abast"]     := cHoraAbast
+			oDados["tanque"]         := cTanque
+			oDados["bomba"]          := cBomba
+			oDados["quantidade"]     := nQuant
+			oDados["valor_unitario"] := nVlUnit
+			oDados["hodometro"]      := nHodometro
+			oDados["motorista"]      := cMotorista
+			oDados["posto"]          := cPosto
+			oDados["loja_posto"]     := cLojaPosto
+			oDados["recno"]          := nRecnoZZ2
+			aAdd(aJson,oDados)
+
+			QRYZZ2->(dbSkip())
+
+		EndDo
+
+		FreeObj(oJsonZZ2)
+		FreeObj(oDados)
+		FreeObj(oItens)
+
+	Endif
+
+	oJson:set(aJson)
+	oJson:toJson()
+
+	QRYZZ2->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(oJson)
+
+/*
+Método retorna a Filial do Abastecimento de acordo com a Placa do Veiculo (Tabela ST9).
+*/
+Method GetFilial(cFil,cPlaca) Class ClassFrotas
+
+	Local cQuery    := ""
+	Local cCodBem   := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	TOP 1 T9_FILIAL AS FILIAL_ABAST, " + CRLF
+	cQuery += " 	T9_CODBEM AS CODBEM " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("ST9") + " T9 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND T9_FILIAL = '" + xFilial("ST9") + "' " + CRLF
+	cQuery += " 	AND T9_PLACA = '" + cPlaca + "' " + CRLF
+	cQuery += " 	AND T9.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetFilial_" + cFil + ".sql",cQuery)
+
+	If Select("QRYST9") <> 0
+		QRYST9->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYST9" New
+
+	If QRYST9->(!Eof())
+		cCodBem := QRYST9->CODBEM
+	Endif
+
+	QRYST9->(dbCloseArea())
+
+Return(cCodBem)
+
+/*
+Método retorna o CNPJ do Posto de acordo com a Filial de Abastecimento (Tabela TQF).
+*/
+Method GetPosto(cFil,cCnpj,cPosto,cLojaPosto) Class ClassFrotas
+
+	Local cQuery := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	TOP 1 TQF_CNPJ AS CNPJ, " + CRLF
+	cQuery += " 	TQF_CODIGO AS CODIGO_POSTO, " + CRLF
+	cQuery += " 	TQF_LOJA AS LOJA_POSTO " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("TQF") + " TQF " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND TQF_FILIAL = '" + xFilial("TQF") + "' " + CRLF
+	cQuery += " 	AND TQF.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetPosto_" + cFil + ".sql",cQuery)
+
+	If Select("QRYTQF") <> 0
+		QRYTQF->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYTQF" New
+
+	If QRYTQF->(!Eof())
+		cCnpj      := QRYTQF->CNPJ
+		cPosto     := QRYTQF->CODIGO_POSTO
+		cLojaPosto := QRYTQF->LOJA_POSTO
+	Endif
+
+	QRYTQF->(dbCloseArea())
+
+Return(cCnpj,cPosto,cLojaPosto)
+
+/*
+Método retorna o Tipo Combustivel do Frotas de acordo com codigo do Fon Prime (Tabela TQM).
+*/
+Method GetCombustivel(cFil,cIntCombustivel) Class ClassFrotas
+
+	Local cQuery       := ""
+	Local cCombustivel := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	TOP 1 TQM_CODCOM AS COD_COMBUSTIVEL " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("TQM") + " TQM " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND TQM_FILIAL = '" + xFilial("TQM") + "' " + CRLF
+	cQuery += " 	AND TQM_ZZCOMB = '" + cIntCombustivel + "' " + CRLF
+	cQuery += " 	AND TQM.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetCombustivel_" + cFil + ".sql",cQuery)
+
+	If Select("QRYTQM") <> 0
+		QRYTQM->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYTQM" New
+
+	If QRYTQM->(!Eof())
+		cCombustivel := QRYTQM->COD_COMBUSTIVEL
+	Endif
+
+	QRYTQM->(dbCloseArea())
+
+Return(cCombustivel)
+
+/*
+Método retorna o Tanque do Posto Internos de acordo com codigo do Fon Prime (Tabela TQI).
+*/
+Method GetTanque(cFil,cPosto,cLojaPosto,cCombustivel,cIntTanque,cTanque,nCustoSB2) Class ClassFrotas
+
+	Local cQuery  := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	TOP 1 TQI_TANQUE AS TANQUE, " + CRLF
+	cQuery += " 	B2_CM1 AS CUSTO_SB2 " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("TQI") + " TQI " + CRLF
+	cQuery += " LEFT JOIN " + CRLF
+	cQuery += " 	" + RetSqlName("SB2") + " SB2 " + CRLF
+	cQuery += " ON 1 = 1 " + CRLF
+	cQuery += " 	AND B2_FILIAL = TQI_FILIAL " + CRLF
+	cQuery += " 	AND B2_COD = TQI_PRODUT " + CRLF
+	cQuery += " 	AND B2_LOCAL = TQI_TANQUE " + CRLF
+	cQuery += " 	AND SB2.D_E_L_E_T_ = '' " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND TQI_FILIAL = '" + xFilial("TQI") + "' " + CRLF
+	cQuery += " 	AND TQI_CODPOS = '" + cPosto + "' " + CRLF
+	cQuery += " 	AND TQI_LOJA = '" + cLojaPosto + "' " + CRLF
+	cQuery += " 	AND TQI_CODCOM = '" + cCombustivel + "' " + CRLF
+	cQuery += " 	AND TQI_ZZTANQ = '" + cIntTanque + "' " + CRLF
+	cQuery += " 	AND TQI.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetTanque_" + cFil + ".sql",cQuery)
+
+	If Select("QRYTQI") <> 0
+		QRYTQI->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYTQI" New
+
+	If QRYTQI->(!Eof())
+		cTanque   := QRYTQI->TANQUE
+		nCustoSB2 := QRYTQI->CUSTO_SB2
+	Endif
+
+	QRYTQI->(dbCloseArea())
+
+Return(cTanque,nCustoSB2)
+
+/*
+Método retorna a Bomba do Tanque do Posto Interno de acordo com codigo do Fon Prime (Tabela TQJ).
+*/
+Method GetBomba(cFil,cPosto,cLojaPosto,cTanque,cIntBomba) Class ClassFrotas
+
+	Local cQuery := ""
+	Local cBomba := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	TOP 1 TQJ_BOMBA AS BOMBA " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("TQJ") + " TQJ " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND TQJ_FILIAL = '" + xFilial("TQJ") + "' " + CRLF
+	cQuery += " 	AND TQJ_CODPOS = '" + cPosto + "' " + CRLF
+	cQuery += " 	AND TQJ_LOJA = '" + cLojaPosto + "' " + CRLF
+	cQuery += " 	AND TQJ_TANQUE = '" + cTanque + "' " + CRLF
+	cQuery += " 	AND TQJ_ZZBOMB = '" + cIntBomba + "' " + CRLF
+	cQuery += " 	AND TQJ.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetBomba_" + cFil + ".sql",cQuery)
+
+	If Select("QRYTQJ") <> 0
+		QRYTQJ->(dbCloseArea())
+	Endif
+
+	TcQuery cQuery Alias "QRYTQJ" New
+
+	If QRYTQJ->(!Eof())
+		cBomba := QRYTQJ->BOMBA
+	Endif
+
+	QRYTQJ->(dbCloseArea())
+
+Return(cBomba)
+
+/*
+Método verifica se existem registros de Abastecimento com a mesma Data/Hora (Tabela ZZ2).
+*/
+Method ValidaDataHoraAbastecimento(cFil) Class ClassFrotas
+
+	Local aArea     := lj7GetArea({"ZZ2"})
+	Local cQuery    := ""
+	Local cAlias    := ""
+	Local aDadosZZ2 := {}
+
+	cQuery := " SELECT " + CRLF
+	cQuery += "		Z.R_E_C_N_O_ AS RECNO_ZZ2, " + CRLF
+	cQuery += " 	Z.ZZ2_ABAHOR AS HORA_ABAST " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " ( " + CRLF
+	cQuery += " SELECT " + CRLF
+	cQuery += " 	ZZ2_BEM AS BEM, " + CRLF
+	cQuery += " 	COUNT(ZZ2_BEM) CONT, " + CRLF
+	cQuery += " 	ZZ2_FILIAL + ZZ2_BEM + ZZ2_ABADAT + ZZ2_ABAHOR AS INDICE " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("ZZ2") + " ZZ2 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL = '" + cFil + "' " + CRLF
+	cQuery += " 	AND ZZ2.D_E_L_E_T_ = '' " + CRLF
+	cQuery += " GROUP BY " + CRLF
+	cQuery += " 	ZZ2_BEM, " + CRLF
+	cQuery += " 	ZZ2_FILIAL + ZZ2_BEM + ZZ2_ABADAT + ZZ2_ABAHOR " + CRLF
+	cQuery += " ) X " + CRLF
+	cQuery += " INNER JOIN " + CRLF
+	cQuery += " 	" + RetSqlName("ZZ2") + " Z " + CRLF
+	cQuery += " ON 1 = 1 " + CRLF
+	cQuery += " 	AND Z.ZZ2_FILIAL + Z.ZZ2_BEM + Z.ZZ2_ABADAT + Z.ZZ2_ABAHOR = X.INDICE " + CRLF
+	cQuery += " 	AND Z.ZZ2_COMB = '2' " + CRLF
+	cQuery += " 	AND Z.D_E_L_E_T_ = '' " + CRLF
+	cQuery += " WHERE 1 = 1" + CRLF
+	cQuery += " 	AND X.CONT > 1 " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_ValidaDataHoraAbastecimento_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		While (cAlias)->(!Eof())
+			aAdd(aDadosZZ2,{;
+				(cAlias)->RECNO_ZZ2,;
+				(cAlias)->HORA_ABAST})
+			(cAlias)->(dbSkip())
+		EndDo
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(aDadosZZ2)
+
+/*
+Método atualiza Hora Abastecimento para os casos em que existe 2 registros com a mesma Data/Hora (Tabela ZZ2).
+*/
+Method AtualizaHoraAbastecimento(aDadosZZ2) Class ClassFrotas
+
+	Local lRet      := .T.
+	Local nRecnoZZ2 := 0
+	Local cHora     := ""
+	Local i
+
+	dbSelectArea("ZZ2")
+
+	For i := 1 to Len(aDadosZZ2)
+		nRecnoZZ2 := aDadosZZ2[i,1]
+		ZZ2->(dbGoTo(nRecnoZZ2))
+		cHora := IIF(aDadosZZ2[i,2] == "23:59", "23:58", SUBSTR(aDadosZZ2[i,2],1,2) + ":" + Soma1(SUBSTR(aDadosZZ2[i,2],4,2)))
+		If Reclock("ZZ2",.F.)
+			ZZ2->ZZ2_ABAHOR := cHora // Hora do Abastecimento
+			ZZ2->(MsUnlock())
+		EndIf
+	Next i
+
+Return(lRet)
+
+/*
+Método verifica se registro do Abastecimento já existe na tabela integradora (ZZ2). Filtro: Filial + Placa + Data/Hora + Combustivel.
+*/
+Method ValidaAbastecimentoZZ2(cFil,cChaveZZ2) Class ClassFrotas
+
+	Local aArea      := lj7GetArea({"ZZ2"})
+	Local cQuery     := ""
+	Local cAlias     := ""
+	Local lExisteZZ2 := .F.
+
+	cQuery := " SELECT * " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("ZZ2") + " ZZ2 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL = '" + cFil + "' " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL + RTRIM(ZZ2_PLACA) + ZZ2_ABADAT + ZZ2_ABAHOR + ZZ2_COMB = '" + cChaveZZ2 + "' " + CRLF
+	cQuery += " 	AND ZZ2.D_E_L_E_T_ = '' " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_ValidaAbastecimentoZZ2_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		lExisteZZ2 := .T.
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(lExisteZZ2)
+
+/*
+Método verifica se registro do Abastecimento já existe na tabela integradora (ZZ2). Filtro: Filial + Placa + Data/Hora + Combustivel.
+*/
+Method GetDadosAbastecimentoErro(cFil) Class ClassFrotas
+
+	Local aArea  := lj7GetArea({"ZZ2"})
+	Local cQuery := ""
+	Local cAlias := ""
+	Local cBody  := ""
+
+	cQuery := " SELECT " + CRLF
+	cQuery += " 	ZZ2_FILIAL AS FIL_ABAST, " + CRLF
+	cQuery += " 	ZZ2_BEM AS BEM, " + CRLF
+	cQuery += " 	ZZ2_ABADAT AS DATA_ABAST, " + CRLF
+	cQuery += " 	ZZ2_ABAHOR AS HORA_ABAST, " + CRLF
+	cQuery += " 	ZZ2_DSCOMB AS DESC_COMB, " + CRLF
+	cQuery += " 	ISNULL(CONVERT(VARCHAR(8000), CONVERT(BINARY(8000), ZZ2_INTLOG)), '') AS LOG " + CRLF
+	cQuery += " FROM " + CRLF
+	cQuery += " 	" + RetSqlName("ZZ2") + " ZZ2 " + CRLF
+	cQuery += " WHERE 1 = 1 " + CRLF
+	cQuery += " 	AND ZZ2_FILIAL = '" + cFil + "' " + CRLF
+	cQuery += " 	AND ZZ2_INTSTA = 'E' " + CRLF
+	cQuery += " 	AND ZZ2.D_E_L_E_T_ = '' " + CRLF
+	cQuery += " ORDER BY " + CRLF
+	cQuery += " 	ZZ2_FILIAL, " + CRLF
+	cQuery += " 	ZZ2_ABADAT, " + CRLF
+	cQuery += " 	ZZ2_ABAHOR, " + CRLF
+	cQuery += " 	ZZ2_BEM " + CRLF
+
+	MemoWrite("\sql\ClassFrotas_GetDadosAbastecimentoErro_" + cFil + ".sql",cQuery)
+
+	TcQuery cQuery new Alias (cAlias := GetNextAlias())
+
+	If (cAlias)->(!Eof())
+		cBody := "<html><body>"
+		cBody += "<h3>Segue erro ocorrido na Integração Abastecimento - Posto Interno: </h3>" //+ ENTER
+		cBody += "<table border='1' cellpadding='5' cellspacing='0'>"
+		cBody += "<tr><th>Filial</th><th>Bem</th><th>Data Abast.</th><th>Hora Abast.</th><th>Combustivel</th><th>Log</th><tr>"
+		While (cAlias)->(!Eof())
+			cBody += "<tr><td>" + (cAlias)->FIL_ABAST +;
+				"</td><td>" + (cAlias)->BEM +;
+				"</td><td>" + DTOC(STOD((cAlias)->DATA_ABAST)) +;
+				"</td><td>" + (cAlias)->HORA_ABAST +;
+				"</td><td>" + (cAlias)->DESC_COMB +;
+				"</td><td>" + (cAlias)->LOG + "</td><tr>"
+			(cAlias)->(dbSkip())
+		EndDo
+		cBody += "</table>"
+		cBody += "</body></html>"
+	Endif
+
+	(cAlias)->(dbCloseArea())
+	lj7RestArea(aArea)
+
+Return(cBody)
+

@@ -1,0 +1,47 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "fwmvcdef.ch"
+#INCLUDE "topconn.ch"
+
+/*/{Protheus.doc} GravaComplemento
+Funcao para ExecAuto da rotina MATA180 - Cadastro de Complemento de Produto (Inclusao).
+@type function
+@author Cristiano Pedroni
+@since 21/01/2025
+@version 1.0
+@return lRet,cErroExAuto
+/*/
+
+User Function GravaComplemento(aDadosSB5,lRet,cErroExAuto)
+
+	Local aArea         := lj7GetArea({"SB5"})
+	Local aLog          := {}
+	Local oModel        := Nil
+
+	Default lRet        := .T.
+	Default cErroExAuto := ""
+
+	oModel := FwLoadModel("MATA180")
+	oModel:SetOperation(MODEL_OPERATION_INSERT)
+	oModel:Activate()
+
+	oModel:SetValue("SB5MASTER","B5_COD" ,aDadosSB5[1])
+	oModel:SetValue("SB5MASTER","B5_CEME" ,aDadosSB5[2])
+
+	If oModel:VldData()
+		oModel:CommitData()
+	Else
+		aLog        := GetAutoGRLog()
+		cErroExAuto := u_GetLogRotAuto(aLog)
+		lRet        := .F.
+	EndIf
+
+	oModel:DeActivate()
+	oModel:Destroy()
+	oModel := NIL
+
+	lj7RestArea(aArea)
+
+Return(lRet,cErroExAuto)
+
+
+

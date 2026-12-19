@@ -1,0 +1,97 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+/*/{Protheus.doc} SagiConfig
+Ponto unico de configuracao da integracao SAGI/ECOTEC (De/Para ZZ3 e parametros MV_).
+Empresa/filial do Job vem por parametro (U_JSAGIJOB / U_SSAGIJOB); nao ha secao no appserver.ini.
+SAGI nao usa De/Para ZZ3: a empresa/filial do recebimento vem do header tenantID.
+O De/Para ZZ3 permanece apenas como fallback da filial informada pelo ECOTEC (FilialEcotec).
+@type class
+/*/
+Class SagiConfig
+    Public Method New() Constructor
+    Public Method FilialProtheus(cFilSagi as Character) as Character
+    Public Method FilialEcotec(cFilEco as Character) as Character
+    Public Method CondPagPadrao() as Character
+    Public Method EcotecUrl() as Character
+    Public Method EcotecPath() as Character
+    Public Method EcotecLogin() as Character
+    Public Method EcotecToken() as Character
+    Public Method EcotecSenha() as Character
+    Public Method EcotecCondPag() as Character
+    Public Method EcotecNatureza() as Character
+    Public Method EcotecTes() as Character
+EndClass
+
+Method New() Class SagiConfig
+Return Self
+
+/*/{Protheus.doc} FilialProtheus
+Resolve a filial externa na ZZ3 (indice 2: ZZ3_FILIAL+ZZ3_FILSAG). Vazio se nao mapeada.
+Usado somente pelo ECOTEC (FilialEcotec); o SAGI recebe a filial pelo header tenantID.
+/*/
+Method FilialProtheus(cFilSagi as Character) as Character Class SagiConfig
+    Local aArea := FWGetArea() as Array
+    Local cRet  := "" as Character
+    Local aAreaZZ3 as Array
+
+    If !Empty(cFilSagi)
+        DbSelectArea("ZZ3")
+        aAreaZZ3 := ZZ3->(FWGetArea())
+        If Len(AllTrim(cFilSagi)) <= Len(ZZ3->ZZ3_FILSAG)
+            ZZ3->(DbSetOrder(2))
+            If ZZ3->(DbSeek(xFilial("ZZ3") + PadR(cFilSagi, Len(ZZ3->ZZ3_FILSAG))))
+                cRet := ZZ3->ZZ3_FILPRO
+            EndIf
+        EndIf
+        FWRestArea(aAreaZZ3)
+    EndIf
+
+    FWRestArea(aArea)
+Return cRet
+
+/*/{Protheus.doc} FilialEcotec
+Resolve a filial informada pelo ECOTEC (Z5_FILIAL): filial Protheus valida no SM0 ->
+De/Para ZZ3 -> "" (nao resolvida).
+/*/
+Method FilialEcotec(cFilEco as Character) as Character Class SagiConfig
+    Local cFil := AllTrim(cFilEco) as Character
+
+    If Empty(cFil)
+        Return ""
+    EndIf
+    If Len(cFil) <= FWSizeFilial() .And. FWFilExist(cEmpAnt, PadR(cFil, FWSizeFilial()))
+        Return PadR(cFil, FWSizeFilial())
+    EndIf
+Return ::FilialProtheus(cFil)
+
+Method CondPagPadrao() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZSGCND", .F., ""))
+
+// Parametro MV_ZZECURL criado com conteudo vazio desabilita a importacao ECOTEC
+Method EcotecUrl() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECURL", .F., "https://apiecotecgestao.ecoprimos.com.br:37999"))
+
+Method EcotecPath() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECPTH", .F., "/1.0.0/api/gestaocacamba/sagi/integracao-medicao-nfs"))
+
+Method EcotecLogin() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECLOG", .F., "integracao.protheus"))
+
+Method EcotecToken() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECTOK", .F., "Z3VzdGF2by5hZm9uc286R2Vla2VyQDc4OQ=="))
+
+Method EcotecSenha() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECSEN", .F., "protheus"))
+
+// Condicao de pagamento do PV ECOTEC quando A1_COND do cliente estiver vazio
+Method EcotecCondPag() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECCND", .F., ""))
+
+// Natureza do PV ECOTEC quando A1_NATUREZ do cliente estiver vazio
+Method EcotecNatureza() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECNAT", .F., ""))
+
+// TES dos itens do PV ECOTEC (vazio = usa B1_TS do produto)
+Method EcotecTes() as Character Class SagiConfig
+Return AllTrim(SuperGetMV("MV_ZZECTES", .F., ""))

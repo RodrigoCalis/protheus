@@ -1,0 +1,302 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+
+namespace custom.faturamento
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} FaturamentoExecAuto
+Classe de serviços para encapsular rotinas automáticas (ExecAuto)
+e funções padrão do módulo de Faturamento (SIGAFAT).
+
+@type class
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.3
+@see custom.estoque.EstoqueExecAuto, U_GetLogRotAuto
+/*/
+//-------------------------------------------------------------------
+Class FaturamentoExecAuto
+
+	Public Method New() as object
+	Public Method LiberaPedido(cPedido as character, lCred as logical, lEst as logical) as logical
+	Public Method LiberaEstSC9(cPedido as character, cMarca as character, lInverte as logical) as logical
+	Public Method GravaNFSaida(aPedidos as array, cSerie as character, cRotina as character, lExibeErro as logical) as array
+
+EndClass
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} New
+Método construtor da classe FaturamentoExecAuto.
+
+@type method
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.2
+@return object, Instância da classe FaturamentoExecAuto
+/*/
+//-------------------------------------------------------------------
+Method New() as object Class FaturamentoExecAuto
+Return Self
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} LiberaPedido
+Realiza a liberação dos itens pendentes do Pedido de Venda (SC6 -> SC9)
+utilizando MaLibDoFat e atualizando o status do pedido via MaLiberOk.
+
+@type method
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.0
+@param cPedido, character, Número do Pedido de Venda (C5_NUM)
+@param lCred, logical, Libera crédito (padrão: .T.)
+@param lEst, logical, Libera estoque (padrão: .T.)
+@return logical, .T. se encontrou e processou o pedido / .F. se não localizado
+/*/
+//-------------------------------------------------------------------
+Method LiberaPedido(cPedido as character, lCred as logical, lEst as logical) as logical Class FaturamentoExecAuto
+	Local aArea    := lj7GetArea({"SC5", "SC6", "SC9"}) as array
+	Local lRet     := .F. as logical
+	Local nQtdPend := 0 as numeric
+	Local cFilSC5  := xFilial("SC5") as character
+	Local cFilSC6  := xFilial("SC6") as character
+
+	Default cPedido := ""
+	Default lCred   := .T.
+	Default lEst    := .T.
+
+	cPedido := PadR(cPedido, TamSX3("C5_NUM")[1])
+
+	DbSelectArea("SC5")
+	SC5->(DbSetOrder(1)) // C5_FILIAL + C5_NUM
+	If !Empty(cPedido) .And. SC5->(DbSeek(cFilSC5 + cPedido))
+		DbSelectArea("SC6")
+		SC6->(DbSetOrder(1)) // C6_FILIAL + C6_NUM + C6_ITEM + C6_PRODUTO
+		If SC6->(DbSeek(cFilSC6 + cPedido))
+			While !SC6->(Eof()) .And. SC6->C6_FILIAL == cFilSC6 .And. SC6->C6_NUM == cPedido
+				nQtdPend := SC6->C6_QTDVEN - SC6->C6_QTDENT
+				If nQtdPend > 0
+					MaLibDoFat(SC6->(RecNo()), nQtdPend, lCred, lEst, .F., .F., .F., .F.)
+				EndIf
+				SC6->(DbSkip())
+			EndDo
+
+			MaLiberOk({cPedido}, .F.)
+			lRet := .T.
+		EndIf
+	EndIf
+
+	lj7RestArea(aArea)
+
+Return lRet
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} LiberaEstSC9
+Desbloqueia itens já liberados na SC9 que estejam com bloqueio de
+estoque (C9_BLEST = '02' ou '03') via a450Grava, sem duplicar SC9.
+Coleta os Recnos antes de executar a450Grava para evitar perda de
+posicionamento durante o laço.
+
+@type method
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.1
+@param cPedido, character, Número do pedido (MATA410)
+@param cMarca, character, Marca de seleção da SC9 (MATA460)
+@param lInverte, logical, Indica seleção invertida (MATA460)
+@return logical, .T. ao concluir o processamento
+/*/
+//-------------------------------------------------------------------
+Method LiberaEstSC9(cPedido as character, cMarca as character, lInverte as logical) as logical Class FaturamentoExecAuto
+	Local aArea   := lj7GetArea({"SC5", "SC6", "SC9", "SB2"}) as array
+	Local aRecSC9 := {} as array
+	Local cFilSC9 := xFilial("SC9") as character
+	Local nI      := 0 as numeric
+
+	Default cPedido  := ""
+	Default cMarca   := ""
+	Default lInverte := .F.
+
+	DbSelectArea("SC9")
+	SC9->(DbSetOrder(1)) // C9_FILIAL + C9_PEDIDO + C9_ITEM + C9_SEQUEN + C9_PRODUTO
+
+	If !Empty(cPedido)
+		cPedido := PadR(cPedido, TamSX3("C9_PEDIDO")[1])
+		If SC9->(DbSeek(cFilSC9 + cPedido))
+			While !SC9->(Eof()) .And. SC9->C9_FILIAL == cFilSC9 .And. SC9->C9_PEDIDO == cPedido
+				If Empty(SC9->C9_NFISCAL) .And. Empty(SC9->C9_BLCRED) .And. SC9->C9_BLEST $ "02|03"
+					aAdd(aRecSC9, SC9->(Recno()))
+				EndIf
+				SC9->(DbSkip())
+			EndDo
+		EndIf
+	ElseIf !Empty(cMarca)
+		SC9->(DbGoTop())
+		While !SC9->(Eof())
+			If SC9->C9_FILIAL == cFilSC9 .And. Empty(SC9->C9_NFISCAL) .And. Empty(SC9->C9_BLCRED) .And. SC9->C9_BLEST $ "02|03"
+				If (!lInverte .And. SC9->C9_OK == cMarca) .Or. (lInverte .And. SC9->C9_OK <> cMarca)
+					aAdd(aRecSC9, SC9->(Recno()))
+				EndIf
+			EndIf
+			SC9->(DbSkip())
+		EndDo
+	EndIf
+
+	For nI := 1 To Len(aRecSC9)
+		SC9->(DbGoTo(aRecSC9[nI]))
+		If !SC9->(Eof()) .And. !SC9->(Deleted()) .And. Empty(SC9->C9_NFISCAL) .And. SC9->C9_BLEST $ "02|03"
+			a450Grava(1, .F., .T.)
+		EndIf
+	Next nI
+
+	lj7RestArea(aArea)
+
+Return .T.
+
+//-------------------------------------------------------------------
+/*/{Protheus.doc} GravaNFSaida
+Gera o Documento de Saída (SF2/SD2) via MaPvlNfs a partir dos itens
+liberados na SC9 para os pedidos informados.
+
+@type method
+@author Cristiano Pedroni
+@since 17/12/2026
+@version 1.1
+@param aPedidos, array, Lista de pedidos: {"000001", ...} ou {{cFil, "000001"}, ...}
+@param cSerie, character, Série do documento de saída (padrão: parâmetro ZZ_TRFSER)
+@param cRotina, character, Nome da rotina para gravação no F2_ZZLOG (padrão: ProcName(1))
+@param lExibeErro, logical, Exibe MostraErro() em caso de falha quando houver interface (padrão: .F.)
+@return array, {lRet, cErroExAuto, nRecnoSF2, cNota}
+/*/
+//-------------------------------------------------------------------
+Method GravaNFSaida(aPedidos as array, cSerie as character, cRotina as character, lExibeErro as logical) as array Class FaturamentoExecAuto
+	Local aArea       := lj7GetArea({"SC5", "SC6", "SC9", "SE4", "SB1", "SB2", "SF4", "SF2", "SD2", "SF3", "SFT"}) as array
+	Local lRet        := .T. as logical
+	Local cErroExAuto := "" as character
+	Local nRecnoSF2   := 0 as numeric
+	Local cNota       := "" as character
+	Local cPedido     := "" as character
+	Local cLog        := "" as character
+	Local cUsuario    := "Usuário " + AllTrim(UsrRetName(RetCodUsr())) as character
+	Local cFilSC5     := xFilial("SC5") as character
+	Local cFilSC6     := xFilial("SC6") as character
+	Local cFilSC9     := xFilial("SC9") as character
+	Local cFilSF2     := xFilial("SF2") as character
+	Local nTamPed     := TamSX3("C5_NUM")[1] as numeric
+	Local nTamSer     := TamSX3("F2_SERIE")[1] as numeric
+	Local aPvlNfs     := {} as array
+	Local aLog        := {} as array
+	Local nI          := 0 as numeric
+
+	Default aPedidos   := {}
+	Default cSerie     := GetNewPar("ZZ_TRFSER", "006") // Informar a Serie do Documento de Saída (SF2/SD2) para geração do documento
+	Default cRotina    := ProcName(1)
+	Default lExibeErro := .F.
+
+	If Empty(aPedidos)
+		lj7RestArea(aArea)
+		Return {.F., "Nenhum pedido informado para geração de Documento de Saída.", 0, ""}
+	EndIf
+
+	cSerie := PadR(cSerie, nTamSer)
+
+	SC5->(DbSetOrder(1)) // C5_FILIAL + C5_NUM
+	SC6->(DbSetOrder(1)) // C6_FILIAL + C6_NUM + C6_ITEM + C6_PRODUTO
+	SC9->(DbSetOrder(1)) // C9_FILIAL + C9_PEDIDO + C9_ITEM + C9_SEQUEN + C9_PRODUTO
+	SE4->(DbSetOrder(1)) // E4_FILIAL + E4_CODIGO
+	SB1->(DbSetOrder(1)) // B1_FILIAL + B1_COD
+	SB2->(DbSetOrder(1)) // B2_FILIAL + B2_COD + B2_LOCAL
+	SF4->(DbSetOrder(1)) // F4_FILIAL + F4_CODIGO
+	SF2->(DbSetOrder(1)) // F2_FILIAL + F2_DOC + F2_SERIE + F2_CLIENTE + F2_LOJA
+
+	For nI := 1 To Len(aPedidos)
+		If !lRet
+			Exit
+		EndIf
+
+		If ValType(aPedidos[nI]) == "A" .And. Len(aPedidos[nI]) >= 2
+			cPedido := PadR(aPedidos[nI, 2], nTamPed)
+		Else
+			cPedido := PadR(aPedidos[nI], nTamPed)
+		EndIf
+
+		If !SC5->(MsSeek(cFilSC5 + cPedido))
+			lRet        := .F.
+			cErroExAuto := "Pedido de Venda não encontrado na SC5: " + AllTrim(cPedido)
+			Exit
+		EndIf
+
+		aPvlNfs := {}
+
+		If SC6->(MsSeek(cFilSC6 + cPedido))
+			While !SC6->(Eof()) .And. SC6->C6_FILIAL == cFilSC6 .And. SC6->C6_NUM == SC5->C5_NUM
+				If SC9->(MsSeek(cFilSC9 + SC6->(C6_NUM + C6_ITEM)))
+					While !SC9->(Eof()) .And. SC9->C9_FILIAL == cFilSC9 .And. SC9->C9_PEDIDO == SC6->C6_NUM .And. SC9->C9_ITEM == SC6->C6_ITEM
+						If Empty(SC9->C9_NFISCAL) .And. Empty(SC9->C9_BLEST) .And. Empty(SC9->C9_BLCRED)
+							SE4->(MsSeek(xFilial("SE4") + SC5->C5_CONDPAG))
+							SB1->(MsSeek(xFilial("SB1") + SC6->C6_PRODUTO))
+							SB2->(MsSeek(xFilial("SB2") + SC6->(C6_PRODUTO + C6_LOCAL)))
+							SF4->(MsSeek(xFilial("SF4") + SC6->C6_TES))
+
+							aAdd(aPvlNfs, { ;
+								SC9->C9_PEDIDO, ;
+								SC9->C9_ITEM, ;
+								SC9->C9_SEQUEN, ;
+								SC9->C9_QTDLIB, ;
+								SC9->C9_PRCVEN, ;
+								SC9->C9_PRODUTO, ;
+								.F., ;
+								SC9->(RecNo()), ;
+								SC5->(RecNo()), ;
+								SC6->(RecNo()), ;
+								SE4->(RecNo()), ;
+								SB1->(RecNo()), ;
+								SB2->(RecNo()), ;
+								SF4->(RecNo()) ;
+							})
+						EndIf
+						SC9->(DbSkip())
+					EndDo
+				EndIf
+				SC6->(DbSkip())
+			EndDo
+		EndIf
+
+		If Empty(aPvlNfs)
+			lRet        := .F.
+			cErroExAuto := "Nenhum item liberado sem bloqueios encontrado na SC9 para o pedido: " + AllTrim(cPedido)
+			Exit
+		EndIf
+
+		Pergunte("MT460A", .F.)
+		cNota := MaPvlNfs(aPvlNfs, cSerie, .F., .F., .F., .F., .F., 0, 0, .F., .F., , , , , , , )
+
+		If !Empty(cNota)
+			cLog := "Documento de Saida gerado pelo " + cUsuario + " em " + DToC(Date()) + " às " + Time() + " através da Rotina " + AllTrim(cRotina) + "."
+
+			If SF2->(DbSeek(cFilSF2 + PadR(cNota, TamSX3("F2_DOC")[1]) + cSerie))
+				nRecnoSF2 := SF2->(Recno())
+				If SF2->(FieldPos("F2_ZZLOG")) > 0
+					If RecLock("SF2", .F.)
+						SF2->F2_ZZLOG := cLog
+						SF2->(MsUnlock())
+					EndIf
+				EndIf
+			EndIf
+		Else
+			lRet        := .F.
+			aLog        := GetAutoGRLog()
+			cErroExAuto := u_GetLogRotAuto(aLog)
+
+			If Empty(cErroExAuto)
+				cErroExAuto := "Falha ao gerar Documento de Saída para o pedido " + AllTrim(cPedido) + "."
+			EndIf
+
+			If lExibeErro .And. !IsBlind()
+				MostraErro()
+			EndIf
+		EndIf
+	Next nI
+
+	lj7RestArea(aArea)
+
+Return {lRet, cErroExAuto, nRecnoSF2, cNota}

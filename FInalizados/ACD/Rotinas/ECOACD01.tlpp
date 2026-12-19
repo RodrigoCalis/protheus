@@ -1,0 +1,40 @@
+#INCLUDE "protheus.ch"
+#INCLUDE "totvs.ch"
+#INCLUDE "topconn.ch"
+#INCLUDE "fwmvcdef.ch"
+
+/*/{Protheus.doc} ECOACD01
+Funcao para buscar o local de impressao da Produção de acordo com cadastro do Recurso (Tabela SH1).
+@type function
+@author Cristiano Pedroni
+@since 11/11/2025
+@version 1.0
+@return cLocImp
+/*/
+
+User Function ECOACD01()
+
+	Local aArea      := lj7GetArea({"SC2", "SH6", "SH1"})
+	Local oCadastro  := ClassCadastros():New()
+	Local cLocPadrao := GetNewPar("ZZ_IACD04","02") // Informar o local de impressao default da producao
+	Local cFil       := FWCodFil()
+	Local lPCPMod2   := FWIsInCallStack("MATA681")
+	Local cRecurso   := ""
+	Local cLocImp    := ""
+
+	If lPCPMod2
+		cRecurso := SH6->H6_RECURSO
+	EndIf
+
+	If !Empty(cRecurso)
+		cLocImp := oCadastro:GetLocalImpressao(cFil,cRecurso)
+	EndIf
+
+	If Empty(cLocImp)
+		cLocImp := cLocPadrao
+	EndIf
+
+	FreeObj(oCadastro)
+	lj7RestArea(aArea)
+
+Return(cLocImp)

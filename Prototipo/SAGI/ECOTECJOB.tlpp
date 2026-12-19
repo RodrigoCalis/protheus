@@ -1,0 +1,204 @@
+#include "tlpp-core.th"
+#include "totvs.ch"
+#include "tbiconn.ch"
+
+//using // namespace ecoprimos.sagi
+
+/*/{Protheus.doc} JECOTECJOB
+Entrada para execucao via Job (StartJob / [OnStart] do appserver.ini).
+Prepara o ambiente, importa as medicoes do ECOTEC para a ZZ0 e encerra o ambiente.
+O processamento da fila ECOTEC (geracao do PV) e feito pela rotina processaEcotec.tlpp.
+@type user function
+@author Gustavo
+@since 09/10/2026
+@param cEmpX, character, empresa (obrigatoria)
+@param cFilX, character, filial (obrigatoria)
+@example appserver.ini: [ECOTECJOB] / Main=U_JECOTECJOB / Environment=<env> / nParms=2 / Parm1=01 / Parm2=01
+/*/
+User Function JECOTECJOB(cEmpX as Character, cFilX as Character)
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} SECOTECJOB
+Entrada para execucao via Schedule do Protheus.
+O Schedule passa em aEmpFil a empresa/filial do agendamento: {cEmpresa, cFilial, ...}.
+@type user function
+@author Gustavo
+@since 09/10/2026
+@param aEmpFil, array, {cEmpresa, cFilial} recebido do Schedule
+/*/
+User Function SECOTECJOB(aEmpFil as Array)
+    Local cEmpX := "" as Character
+    Local cFilX := "" as Character
+
+    If ValType(aEmpFil) == "A"
+        If Len(aEmpFil) >= 1 .And. ValType(aEmpFil[1]) == "C"
+            cEmpX := aEmpFil[1]
+        EndIf
+        If Len(aEmpFil) >= 2 .And. ValType(aEmpFil[2]) == "C"
+            cFilX := aEmpFil[2]
+        EndIf
+    EndIf
+
+    ExecutarJob(cEmpX, cFilX)
+Return
+
+/*/{Protheus.doc} ECOTECJOB
+Execucao da importacao com o ambiente JA preparado (Monitor ZZ0MON / suite de testes).
+Para Job/Schedule use U_JECOTECJOB / U_SECOTECJOB, que preparam e encerram o ambiente.
+@type user function
+@author Gustavo
+@since 09/10/2026
+@return logical, .T. se a importacao foi executada
+/*/
+User Function ECOTECJOB()
+Return RodarCiclo()
+
+/*/{Protheus.doc} ExecutarJob
+Prepara o ambiente (PREPARE ENVIRONMENT), executa a importacao e encerra (RESET ENVIRONMENT).
+Empresa e filial sao obrigatorias (configuradas em cada Job/agendamento).
+/*/
+Static Function ExecutarJob(cEmpX as Character, cFilX as Character)
+    If Empty(cEmpX) .Or. Empty(cFilX)
+        LogJob("Empresa/Filial nao informadas nos parametros do Job/Schedule - job abortado")
+        Return
+    EndIf
+
+    PREPARE ENVIRONMENT EMPRESA cEmpX FILIAL cFilX MODULO "FAT"
+    LogJob("Ambiente preparado - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+
+    RodarCiclo()
+
+    LogJob("Encerrando ambiente - Empresa " + cEmpAnt + " / Filial " + cFilAnt)
+    RESET ENVIRONMENT
+
+    DelClassIntf()
+Return
+
+/*/{Protheus.doc} RodarCiclo
+Executa a importacao sob semaforo por EMPRESA: a API devolve as medicoes de todas as filiais
+e a importacao grava cada uma na ZZ0 da sua filial, entao dois Jobs (filiais diferentes)
+nao podem importar ao mesmo tempo (duplicaria registros).
+@return logical, .T. se a importacao foi executada
+/*/
+Static Function RodarCiclo() as Logical
+    Local cLock     := "ECOTECJOB" + cEmpAnt as Character
+    Local lExecutou := .F. as Logical
+
+    If !LockByName(cLock /*cName*/, .T. /*lEmpresa*/, .F. /*lFilial*/)
+        LogJob("Importacao ECOTEC ja em execucao - ciclo ignorado")
+    Else
+        ImportarEcotec()
+        lExecutou := .T.
+        UnLockByName(cLock /*cName*/, .T. /*lEmpresa*/, .F. /*lFilial*/)
+    EndIf
+Return lExecutou
+
+/*/{Protheus.doc} ImportarEcotec
+Grava na ZZ0 (origem ECOTEC, status P) cada PEDIDO retornado pela API ECOTEC, com o JSON
+original do pedido em ZZ0_JSON e a entidade conforme Z5_MODNF (NFS = SC5). Nao gera pedido de venda.
+Todo Z5_MODNF e gravado: tipo sem processamento implementado recebe erro no processaEcotec e
+fica visivel no Monitor, podendo ser reprocessado quando o tipo for implementado.
+Ignora (com log): medicao nao aprovada (sera importada quando vier aprovada), pedido sem
+Z5_MEDICAO e medicao ja existente na ZZ0 (mesma filial + ZZ0_DOCTO, qualquer status).
+@return numeric, quantidade de registros gravados na ZZ0
+/*/
+Static Function ImportarEcotec() as Numeric
+    Local oEco    := EcotecClient():New() as Object
+    Local oCfg    := SagiConfig():New() as Object
+    Local oFila   := SagiFila():New() as Object
+    Local aPeds   := {} as Array
+    Local nOk     := 0 as Numeric
+    Local nIgn    := 0 as Numeric
+    Local nI      := 0 as Numeric
+    Local cFilZZ0 := "" as Character
+    Local cDocto  := "" as Character
+    Local cMed    := "" as Character
+    Local jPed
+    Local oError
+
+    If !oEco:Habilitado()
+        LogJob("ECOTEC desabilitado (MV_ZZECURL vazio) - nada importado")
+        Return 0
+    EndIf
+
+    Try
+        aPeds := oEco:Buscar()
+        If !Empty(oEco:GetErro())
+            LogJob(oEco:GetErro())
+        EndIf
+
+        For nI := 1 To Len(aPeds)
+            jPed := aPeds[nI]
+            cMed := oEco:Medicao(jPed)
+
+            If Empty(cMed)
+                LogJob("PEDIDO ECOTEC sem Z5_MEDICAO ignorado (posicao " + cValToChar(nI) + ")")
+                nIgn++
+                Loop
+            EndIf
+            If !oEco:Aprovada(jPed)
+                LogJob("Medicao ECOTEC " + cMed + " nao aprovada (Z5_APROVADA) - nao importada")
+                nIgn++
+                Loop
+            EndIf
+
+            // Filial do ECOTEC (SM0 -> De/Para ZZ3); nao resolvida fica na filial do Job
+            // para aparecer no Monitor (o processamento marca o erro)
+            cFilZZ0 := oCfg:FilialEcotec(U_JsonStr(jPed, "Z5_FILIAL"))
+            If Empty(cFilZZ0)
+                cFilZZ0 := cFilAnt
+            EndIf
+            cDocto := oEco:ChaveDocto(jPed)
+
+            If JaImportado(cFilZZ0, cDocto)
+                nIgn++
+                Loop
+            EndIf
+
+            If !Empty(oFila:Enfileirar(jPed:ToJson(), oEco:Entidade(jPed), "ECOTEC", cFilZZ0, cDocto))
+                nOk++
+            Else
+                LogJob("Falha ao gravar na ZZ0 a medicao ECOTEC " + cMed + " (filial " + AllTrim(cFilZZ0) + ")")
+            EndIf
+        Next nI
+    Catch oError
+        LogJob("Erro na importacao ECOTEC: " + oError:Description)
+    EndTry
+
+    LogJob("Importacao concluida - PEDIDOs retornados: " + cValToChar(Len(aPeds)) + ;
+        " | importados: " + cValToChar(nOk) + ;
+        " | ignorados: " + cValToChar(nIgn))
+Return nOk
+
+/*/{Protheus.doc} JaImportado
+Indica se a medicao ja foi importada (ZZ0 da filial, origem ECOTEC, mesmo ZZ0_DOCTO, qualquer status).
+Valores vem do JSON externo: sempre via bind (FWExecStatement).
+/*/
+Static Function JaImportado(cFilZZ0 as Character, cDocto as Character) as Logical
+    Local cQuery  := "" as Character
+    Local cAlias  := "" as Character
+    Local lExiste := .F. as Logical
+    Local oStmt   as Object
+
+    cQuery := "SELECT COUNT(*) QTD FROM " + RetSqlName("ZZ0") + ;
+              " WHERE ZZ0_FILIAL = ? AND ZZ0_ORIGEM = ? AND ZZ0_DOCTO = ? AND D_E_L_E_T_ = ' '"
+
+    oStmt := FWExecStatement():New(cQuery)
+    oStmt:SetString(1, cFilZZ0)
+    oStmt:SetString(2, PadR("ECOTEC", TamSX3("ZZ0_ORIGEM")[1]))
+    oStmt:SetString(3, PadR(cDocto, TamSX3("ZZ0_DOCTO")[1]))
+    cAlias := oStmt:OpenAlias()
+
+    lExiste := !(cAlias)->(Eof()) .And. (cAlias)->QTD > 0
+
+    (cAlias)->(DbCloseArea())
+    oStmt:Destroy()
+Return lExiste
+
+/*/{Protheus.doc} LogJob
+Log do Job no console do AppServer (nome LogJob para nao colidir com a funcao nativa Log()).
+/*/
+Static Function LogJob(cMsg as Character)
+    ConOut("[ECOTECJOB] " + DToC(Date()) + " " + Time() + " " + cMsg)
+Return
