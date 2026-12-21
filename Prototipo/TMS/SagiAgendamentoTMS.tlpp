@@ -1,0 +1,345 @@
+
+#include "tlpp-core.th"
+#include "tlpp-rest.th"
+#include "totvs.ch"
+#include "topconn.ch"
+#include "tbiconn.ch"
+#include "protheus.ch"
+
+// namespace ecoprimos.sagi
+
+/*/{Protheus.doc} PostAgendamentoTMS
+Recebe um agendamento de transporte (TMS).
+Empresa/filial recebidas pelo header tenantID (empresa,filial).
+Processamento realizado pela classe CentralProcTms.
+/*/
+
+@post("/AGENDAMENTOTMS")
+User Function PostAgendamentoTMS()
+
+    Local jResp    := JsonObject():New() as Json
+    Local jPay     := JsonObject():New() as Json
+    Local cBody    := "" as Character
+    Local cRetorno := "" as Character
+    Local cErro    := "" as Character
+    Local cTenant  := "" as Character
+    Local nStatus  := 500 as Numeric
+    Local xRet
+    Local cTmp     := "" as Character
+    Local oError
+
+    oRest:setKeyHeaderResponse("Content-Type", ;
+        "application/json; charset=utf-8")
+
+    If !AT_ValidaAcesso()
+
+        nStatus := 401
+        cErro   := "Acesso nao autorizado"
+
+    Else
+
+        Try
+
+            // Recebe o JSON
+            cBody := oRest:getBodyRequest()
+
+            // Conversao UTF-8
+            cTmp := DecodeUTF8(cBody)
+
+            If ValType(cTmp) == "C" .And. !Empty(cTmp)
+                cBody := cTmp
+            EndIf
+
+            If Empty(cBody)
+
+                nStatus := 400
+                cErro   := "Payload vazio"
+
+            Else
+
+                // Valida o JSON
+                xRet := jPay:FromJson(cBody)
+
+                If ValType(xRet) == "C"
+
+                    nStatus := 400
+                    cErro   := "JSON invalido: " + xRet
+
+                Else
+
+                    // Le o tenant
+                    cTenant := AT_GetHeader("tenantID")
+
+                    ConOut("[SagiAgendamentoTMS] Tenant recebido: <" + ;
+                        cTenant + ">")
+
+                    If Empty(cTenant)
+
+                        nStatus := 422
+                        cErro   := "tenantID nao informado no HEADER."
+
+                    Else
+
+                        If AT_ProcessarCentral( ;
+                            cBody, ;
+                            @cRetorno, ;
+                            @cErro, ;
+                            cTenant)
+
+                            nStatus := 201
+
+                        Else
+
+                            nStatus := 422
+
+                        EndIf
+
+                    EndIf
+
+                EndIf
+
+            EndIf
+
+        Catch oError
+
+            ConOut("[SagiAgendamentoTMS] " + ;
+                DToC(Date()) + " " + Time() + ;
+                " erro: " + oError:Description + ;
+                CRLF + oError:ErrorStack)
+
+            nStatus := 500
+            cErro   := "Erro interno ao processar a requisicao. Consulte o log do servidor."
+
+        EndTry
+
+    EndIf
+
+    oRest:setStatusCode(nStatus)
+
+    If !Empty(cErro)
+
+        jResp["ok"]   := .F.
+        jResp["erro"] := cErro
+
+        oRest:setResponse(jResp:ToJson())
+
+    Else
+
+        oRest:setResponse(cRetorno)
+
+    EndIf
+
+Return
+
+
+/*/{Protheus.doc} AT_GetHeader
+Obtem o valor de um header HTTP.
+/*/
+
+Static Function AT_GetHeader(cNome as Character) as Character
+
+    Local jHeaders := Nil
+    Local cValor   := "" as Character
+    Local xValor
+
+    jHeaders := oRest:getHeaderRequest()
+
+    ConOut("[SagiAgendamentoTMS] Tipo headers: " + ;
+        ValType(jHeaders))
+
+    If ValType(jHeaders) == "J"
+
+        xValor := jHeaders[cNome]
+
+        If ValType(xValor) == "U"
+            xValor := jHeaders[Lower(cNome)]
+        EndIf
+
+        If ValType(xValor) == "U"
+            xValor := jHeaders[Upper(cNome)]
+        EndIf
+
+        If ValType(xValor) == "C"
+            cValor := AllTrim(xValor)
+        EndIf
+
+    EndIf
+
+    If Upper(cNome) == "TENANTID"
+
+        ConOut("[SagiAgendamentoTMS] Header " + ;
+            cNome + ": <" + cValor + ">")
+
+    EndIf
+
+Return cValor
+
+
+/***************************************************************
+ AT_ProcessarCentral
+ Separa empresa e filial do tenantID e executa CentralProcTms.
+ Formato: empresa,filial
+ Exemplo: 01,0201
+***************************************************************/
+
+Static Function AT_ProcessarCentral( ;
+    cBody as Character, ;
+    cRetorno as Character, ;
+    cErro as Character, ;
+    cTenant as Character) as Logical
+
+    Local aTenant    := {}
+    Local cEmpresa   := "" as Character
+    Local cCodFilial := "" as Character
+    Local oProcess
+    Local xRet
+
+    cRetorno := ""
+    cErro    := ""
+
+    // Limpa espacos do tenant
+    cTenant := AllTrim(cTenant)
+
+    ConOut("[SagiAgendamentoTMS] Tenant para processamento: <" + ;
+        cTenant + ">")
+
+    // Separa empresa e filial
+    aTenant := StrTokArr(cTenant, ",")
+
+    ConOut("[SagiAgendamentoTMS] Tipo array tenant: " + ;
+        ValType(aTenant))
+
+    ConOut("[SagiAgendamentoTMS] Quantidade de partes: " + ;
+        cValToChar(Len(aTenant)))
+
+    // Valida quantidade de partes
+    If Len(aTenant) <> 2
+
+        cErro := "tenantID invalido. Formato esperado: empresa,filial. Recebido: " + cTenant
+
+        ConOut("[SagiAgendamentoTMS] ERRO: " + cErro)
+
+        Return .F.
+
+    EndIf
+
+    // Recupera empresa e filial
+    cEmpresa   := AllTrim(aTenant[1])
+    cCodFilial := AllTrim(aTenant[2])
+
+    // Logs para conferencia
+    ConOut("[SagiAgendamentoTMS] Tenant: <" + cTenant + ">")
+
+    ConOut("[SagiAgendamentoTMS] Empresa: <" + cEmpresa + ">")
+
+    ConOut("[SagiAgendamentoTMS] Filial: <" + cCodFilial + ">")
+
+    ConOut("[SagiAgendamentoTMS] Tamanho empresa: " + ;
+        cValToChar(Len(cEmpresa)))
+
+    ConOut("[SagiAgendamentoTMS] Tamanho filial: " + ;
+        cValToChar(Len(cCodFilial)))
+
+    // Valida empresa e filial
+    If Empty(cEmpresa) .Or. Empty(cCodFilial)
+
+        cErro := "Empresa ou filial vazia no tenantID: " + cTenant
+
+        ConOut("[SagiAgendamentoTMS] ERRO: " + cErro)
+
+        Return .F.
+
+    EndIf
+
+    // Inicia processamento
+    ConOut("[SagiAgendamentoTMS] 1 - Criando CentralProcTms")
+
+    oProcess := CentralProcTms():New("AGENDAMENTO")
+
+    ConOut("[SagiAgendamentoTMS] 2 - Objeto criado")
+
+    // Define empresa
+    oProcess:setCompany(cEmpresa)
+
+    ConOut("[SagiAgendamentoTMS] 3 - Empresa configurada: " + ;
+        cEmpresa)
+
+    // Define filial
+    oProcess:setBranch(cCodFilial)
+
+    ConOut("[SagiAgendamentoTMS] 4 - Filial configurada: " + ;
+        cCodFilial)
+
+    // Envia JSON
+    oProcess:setOriResponse(cBody)
+
+    ConOut("[SagiAgendamentoTMS] 5 - JSON enviado")
+
+    // Executa processamento
+    ConOut("[SagiAgendamentoTMS] 6 - Executando ProcExecute")
+
+    oProcess:ProcExecute()
+
+    ConOut("[SagiAgendamentoTMS] 7 - ProcExecute finalizado")
+
+    // Verifica retorno
+    If !oProcess:getReturn()
+
+        cErro := oProcess:getError()
+
+        If Empty(cErro)
+            cErro := "A classe CentralProcTms recusou o agendamento sem informar o motivo."
+        EndIf
+
+        ConOut("[SagiAgendamentoTMS] ERRO CentralProcTms: " + ;
+            cErro)
+
+        Return .F.
+
+    EndIf
+
+    // Recupera retorno da classe
+    xRet := oProcess:getRetorno()
+
+    If ValType(xRet) == "C"
+
+        cRetorno := xRet
+
+    ElseIf ValType(xRet) == "J"
+
+        cRetorno := xRet:ToJson()
+
+    ElseIf ValType(xRet) == "U"
+
+        cRetorno := '{"ok":true}'
+
+    Else
+
+        cRetorno := cValToChar(xRet)
+
+    EndIf
+
+    ConOut("[SagiAgendamentoTMS] Processamento concluido com sucesso")
+
+Return .T.
+
+
+/***************************************************************
+ AT_ValidaAcesso
+ Valida token pelo parametro MV_ZZATTOK.
+***************************************************************/
+
+Static Function AT_ValidaAcesso() as Logical
+
+    Local cToken := AllTrim( ;
+        SuperGetMV("MV_ZZATTOK", .F., "")) as Character
+
+    Local cRecv := "" as Character
+
+    If Empty(cToken)
+        Return .T.
+    EndIf
+
+    cRecv := AT_GetHeader("x-access-token")
+
+Return AllTrim(cRecv) == cToken
