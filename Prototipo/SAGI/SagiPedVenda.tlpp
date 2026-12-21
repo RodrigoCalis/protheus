@@ -152,7 +152,7 @@ Method Gerar(jPay as Json) as Logical Class SagiPedVenda
 		aAdd(aLinha, {"C6_ITEM"   , cItem, Nil})
 		aAdd(aLinha, {"C6_PRODUTO", cProd, Nil})
 		aAdd(aLinha, {"C6_QTDVEN" , nQtde , Nil})
-		//aAdd(aLinha, {"C6_QTDLIB" , nQtde , Nil})
+		aAdd(aLinha, {"C6_QTDLIB" , nQtde , Nil})
 		aAdd(aLinha, {"C6_PRCVEN" , nPreco, Nil})
 		aAdd(aLinha, {"C6_PRUNIT" , nPreco, Nil})
 		aAdd(aLinha, {"C6_LOCAL" , cC6Local, Nil})
