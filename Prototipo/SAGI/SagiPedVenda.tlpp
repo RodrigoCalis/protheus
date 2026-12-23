@@ -17,7 +17,7 @@ Class SagiPedVenda
 	Public Method Gerar(jPay as Json) as Logical
 	Public Method GetErro() as Character
 	Public Method GetNumero() as Character
-	Private Method PedidoExistente(cContrato as Character, cMedicao as Character) as Character
+	Private Method PedidoExistente(cOrdem as Character, cMedicao as Character) as Character
 	Private Method CamposEcotecItem(jItem as Json, aLinha as Array, cErro as Character) as Logical
 EndClass
 
@@ -37,6 +37,7 @@ Method Gerar(jPay as Json) as Logical Class SagiPedVenda
 	Local aItensJs  	:= jPay["itens"] as Array
 	Local cContrato 	:= PadR(U_JsonStr(jCab, "contrato"), GetSX3Cache("C5_ZZCONT", "X3_TAMANHO")) as Character
 	Local cMedicao  	:= PadR(U_JsonStr(jCab, "medicao"), GetSX3Cache("C5_ZZMED", "X3_TAMANHO")) as Character
+	Local cOrdem  	:= PadR(U_JsonStr(jCab, "ordem_pesagem"), GetSX3Cache("C5_ZZORD", "X3_TAMANHO")) as Character
 	Local cTipo     	:= Upper(U_JsonStr(jCab, "tipo")) as Character
 	Local cBalanca  	:= Upper(U_JsonStr(jCab, "integra_balanca")) as Character
 	Local cObsMed   	:= U_JsonStr(jCab, "Z5_OBSMEDIC") as Character
@@ -92,10 +93,10 @@ Method Gerar(jPay as Json) as Logical Class SagiPedVenda
 		Return .F.
 	EndIf
 
-	cExiste := ::PedidoExistente(cContrato, cMedicao)
+	cExiste := ::PedidoExistente(cOrdem, cMedicao)
 	If !Empty(cExiste)
 		::cErro := "Duplicado: ja existe o pedido de venda " + cExiste + ;
-			" para contrato/medicao " + AllTrim(cContrato) + "/" + AllTrim(cMedicao)
+			" para ordem/medicao " + AllTrim(cOrdem) + "/" + AllTrim(cMedicao)
 		Return .F.
 	EndIf
 
@@ -194,6 +195,7 @@ Method Gerar(jPay as Json) as Logical Class SagiPedVenda
 	aAdd(aCab, {"C5_ZZCONT" , cContrato, Nil})
 	aAdd(aCab, {"C5_TRANSP"  , cTransp , Nil})
 	aAdd(aCab, {"C5_ZZMED"  , cMedicao , Nil})
+	aAdd(aCab, {"C5_ZZORD"  , cOrdem , Nil})
 	aAdd(aCab, {"C5_ZZLOG"  , U_TextoLogPedido("venda"), Nil})
 	//aAdd(aCab, {"C5_VEICULO"  , cPlaca , Nil}) TEM QUE VALIDAR SE VAI CADASTRAR AS PLACAS
 	aAdd(aCab, {"C5_VOLUME1"  , nVolume , Nil})
@@ -229,7 +231,7 @@ Method Gerar(jPay as Json) as Logical Class SagiPedVenda
 	U_FinalizarSX8(nStack, .T.)
 
 	// A gravacao do MATA410 pode trocar o numero (Soma1 se ja usado): le o numero realmente gravado
-	::cNumero := ::PedidoExistente(cContrato, cMedicao)
+	::cNumero := ::PedidoExistente(cOrdem, cMedicao)
 	If Empty(::cNumero)
 		::cNumero := AllTrim(SC5->C5_NUM)
 	EndIf
@@ -242,22 +244,22 @@ Return .T.
 Numero do PV ja gerado para contrato/medicao na filial corrente ("" se nao existir ou chave vazia).
 Valores vem do JSON externo: sempre via bind (FWExecStatement).
 /*/
-Method PedidoExistente(cContrato as Character, cMedicao as Character) as Character Class SagiPedVenda
+Method PedidoExistente(cOrdem as Character, cMedicao as Character) as Character Class SagiPedVenda
 	Local cQuery := "" as Character
 	Local cAlias := "" as Character
 	Local cNum   := "" as Character
 	Local oStmt  as Object
 
-	If Empty(cContrato) .And. Empty(cMedicao)
+	If Empty(cOrdem) .And. Empty(cMedicao) 
 		Return ""
 	EndIf
 
 	cQuery := "SELECT C5_NUM FROM " + RetSqlName("SC5") + ;
-		" WHERE C5_FILIAL = ? AND C5_ZZCONT = ? AND C5_ZZMED = ? AND D_E_L_E_T_ = ' '"
+		" WHERE C5_FILIAL = ? AND  C5_ZZORD = ? AND C5_ZZMED = ? AND D_E_L_E_T_ = ' '"
 
 	oStmt := FWExecStatement():New(cQuery)
 	oStmt:SetString(1, xFilial("SC5"))
-	oStmt:SetString(2, cContrato)
+	oStmt:SetString(2, cOrdem)
 	oStmt:SetString(3, cMedicao)
 	cAlias := oStmt:OpenAlias()
 

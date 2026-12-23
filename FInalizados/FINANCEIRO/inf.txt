@@ -1,0 +1,12 @@
+F050ROT
+Ponto de Entrada no Funções Contas a Pagar (FINA750) e no Contas a Pagar (FINA050).
+
+FA740BRW
+Ponto de Entrada no Funções Contas a Receber (FINA740).
+
+F040BROW
+Ponto de Entrada no Contas a Receber (FINA040).
+
+MudaVencto
+Chamada em todos os pontos de entradas citados acima.
+Tela para mudar o vencimento do título.

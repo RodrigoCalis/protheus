@@ -1015,7 +1015,7 @@ aAdd( aSX3, { ;
 	0																		, ; //X3_DECIMAL
 	'Tipo Pedido'															, ; //X3_TITULO
 	'Tipo Pedido'															, ; //X3_TITSPA
-	'Tipo Pedido															, ; //X3_TITENG
+	'Tipo Pedido'															, ; //X3_TITENG
 	'Tipo de Pedido'														, ; //X3_DESCRIC
 	'Tipo de Pedido'														, ; //X3_DESCSPA
 	'Tipo de Pedido)'														, ; //X3_DESCENG
@@ -1580,6 +1580,52 @@ aAdd( aSX3, { ;
 
 aAdd( aSX3, { ;
 	'SC5'																	, ; //X3_ARQUIVO
+	'Z2'																	, ; //X3_ORDEM
+	'C5_ZZORD'																, ; //X3_CAMPO
+	'C'																		, ; //X3_TIPO
+	20																		, ; //X3_TAMANHO
+	0																		, ; //X3_DECIMAL
+	'Ordem SAGI'															, ; //X3_TITULO
+	'Ordem SAGI'															, ; //X3_TITSPA
+	'Ordem SAGI'															, ; //X3_TITENG
+	'Ordem SAGI'															, ; //X3_DESCRIC
+	'Ordem SAGI'															, ; //X3_DESCSPA
+	'Ordem SAGI'															, ; //X3_DESCENG
+	'@!'																	, ; //X3_PICTURE
+	''																		, ; //X3_VALID
+	'x       x       x       x       x       x       x       x       x       x       x       x       x       x       x x', ; //X3_USADO
+	''																		, ; //X3_RELACAO
+	''																		, ; //X3_F3
+	0																		, ; //X3_NIVEL
+	'xxxxxx x'																, ; //X3_RESERV
+	''																		, ; //X3_CHECK
+	''																		, ; //X3_TRIGGER
+	'U'																		, ; //X3_PROPRI
+	'N'																		, ; //X3_BROWSE
+	'A'																		, ; //X3_VISUAL
+	'R'																		, ; //X3_CONTEXT
+	''																		, ; //X3_OBRIGAT
+	''																		, ; //X3_VLDUSER
+	''																		, ; //X3_CBOX
+	''																		, ; //X3_CBOXSPA
+	''																		, ; //X3_CBOXENG
+	''																		, ; //X3_PICTVAR
+	''																		, ; //X3_WHEN
+	''																		, ; //X3_INIBRW
+	''																		, ; //X3_GRPSXG
+	''																		, ; //X3_FOLDER
+	''																		, ; //X3_CONDSQL
+	''																		, ; //X3_CHKSQL
+	''																		, ; //X3_IDXSRV
+	'N'																		, ; //X3_ORTOGRA
+	''																		, ; //X3_TELA
+	''																		, ; //X3_POSLGT
+	'N'																		, ; //X3_IDXFLD
+	''																		, ; //X3_AGRUP
+	''																		, ; //X3_MODAL
+	''																		} ) //X3_PYME
+aAdd( aSX3, { ;
+	'SC5'																	, ; //X3_ARQUIVO
 	'Z3'																	, ; //X3_ORDEM
 	'C5_ZZLOG'																, ; //X3_CAMPO
 	'C'																		, ; //X3_TIPO
@@ -1869,7 +1915,7 @@ aAdd( aSX3, { ;
 	'Z5'																		, ; //X3_ORDEM
 	'C6_ZDESPRO'																, ; //X3_CAMPO
 	'C'																		, ; //X3_TIPO
-	100																		, ; //X3_TAMANHO
+	40																		, ; //X3_TAMANHO
 	0																		, ; //X3_DECIMAL
 	'Desc. Prod.'															, ; //X3_TITULO
 	'Desc. Prod.'															, ; //X3_TITSPA
@@ -3256,6 +3302,9 @@ aAdd( aHlpSpa, 'o pedido de venda.' )
 
 PutSX1Help( "PC5_ZZMED", aHlpPor, aHlpEng, aHlpSpa, .T.,,.T. )
 AutoGrLog( "Atualizado o Help do campo " + "C5_ZZMED" )
+
+PutSX1Help( "PC5_ZZORD", aHlpPor, aHlpEng, aHlpSpa, .T.,,.T. )
+AutoGrLog( "Atualizado o Help do campo " + "C5_ZZORD" )
 
 aHlpPor := {}
 aAdd( aHlpPor, 'Log da integracao SAGI do pedido de' )
