@@ -2,6 +2,8 @@
 #INCLUDE "COLORS.CH"
 #INCLUDE "TBICONN.CH"
 
+#Define Enter Chr(13) + Chr(10)
+
 /*/
 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
@@ -1521,10 +1523,68 @@ If cTipo == "1" //-- Saida
 					If !Empty(cObsSub)
 						cDTCObs += cObsSub
 					EndIf
-					//ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä¿
-					//ï¿½ TAG: Dados complementares do CT-e para fins operacionais ou      ï¿½
-					//ï¿½ comerciaisEmitente do CT-e                                       ï¿½
-					//ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+
+						//ÚÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ¿
+						//³ TAG: Dados complementares do CT-e para fins operacionais ou      ³
+						//³ comerciaisEmitente do CT-e                                       ³
+						//ÀÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÙ
+
+		//-> INICIO - CUSTOMIZAÇÃO LOG-PRIMOS
+						If DT6->( FieldPos("DT6_XCDMOT") ) > 0
+							cDTCObs	+= "Motorista:" + AllTrim( DT6->DT6_XNMMOT ) + " | Placa: " + AllTrim( RetPlaca(DT6->DT6_XCDVEI) ) + " / "+   AllTrim( RetPlaca(DT6->DT6_XCDRB1) ) + " / " + AllTrim( RetPlaca(DT6->DT6_XCDRB2) ) + " / " + AllTrim( RetPlaca(DT6->DT6_XCDRB3) ) + Enter
+						EndIf
+
+						dbSelectArea("DA3")
+						DA3->(DbSetOrder(1))
+						If DA3->( MsSeek(xFilial("DA3") + DT6->DT6_XCDVEI ) )
+							If DA3->DA3_FROVEI != "1"
+								dbSelectArea("SA2")
+								SA2->( dbSetOrder(1) )
+								MsSeek( xFilial("SA2") + DA3->DA3_CODFOR + DA3->DA3_LOJFOR )
+								cDTCObs += "Transporte Subcontratado pelo Proprietario: " + AllTrim( SA2->A2_NREDUZ ) + " | CPF/CNPJ: " + Alltrim(Transform( SA2->A2_CGC, "@R 99.999.999/9999-99") ) //+ " | Placa: " + AllTrim( RetPlaca(DT6->DT6_XCDVEI) )
+							EndIf
+						EndIf
+
+						nBckDTC 	:= DTC->( Recno() )
+
+						//-> Posiciona a DTC para Impressão dos dados na Observação
+						dbSelectArea("DTC")
+						DTC->( dbSetOrder(3) )
+						If MsSeek( xFilial("DTC") + DT6->DT6_FILDOC + DT6->DT6_DOC +DT6->DT6_SERIE  )
+							cDTCObs 	+= " NFS: "
+							cTempNFS 	:= ""
+							While DTC->( !Eof() ) .And. ( xFilial("DTC") + DTC->DTC_FILDOC + DTC->DTC_DOC + DTC->DTC_SERIE == xFilial("DT6") + DT6->DT6_FILDOC + DT6->DT6_DOC +DT6->DT6_SERIE )
+
+								If Empty( cTempNFS )
+									cTempNFS += DTC->DTC_NUMNFC +"/"+ AllTrim( DTC->DTC_SERNFC )
+								Else
+									cTempNFS += " | " + DTC->DTC_NUMNFC +"/"+ AllTrim( DTC->DTC_SERNFC )
+								EndIf
+
+								//-> Verifica se o Codigo Ref foi informado
+								cCodRefer  := ""
+								If !Empty( DTC->DTC_XNMREF )
+									If Empty( cCodRefer )
+										cCodRefer := "NM REFER: " + AllTrim( DTC->DTC_XNMREF )
+									EndIf
+								EndIf
+
+								dbSelectArea("DTC")
+								DTC->( dbSkip() )
+							End
+
+							cDTCObs += cTempNFS
+
+							If Empty( cCodRefer )
+								cDTCObs += cCodRefer
+							EndIf
+
+							dbSelectArea("DTC")
+							DTC->( dbgoTo(nBckDTC) )
+
+						EndIf
+
+						//<- FIM | CUSTOMIZAÇÃO LOG-PRIMOS
 					If !Empty(cDTCObs) .Or. (cAliasDT6)->DT6_VALIMP > 0 .Or. SF2->F2_TOTIMP > 0
 						cString := '<compl>'
 						//-- Observacoes Gerais
@@ -4230,3 +4290,21 @@ Default lVirgula := .T.
 	cRegra += " END "+cCampo+Iif(lVirgula,",","")
 
 Return cRegra
+
+
+Static Function RetPlaca( cCodVei )
+
+	Local cPlaca 		as Character
+
+	cPlaca 		:= ""
+
+	Default cCodVei 		:= ""
+
+	dbSelectArea("DA3")
+	DA3->( dbSetOrder(1) )
+
+	If MsSeek( xFilial("DA3") + PadR( cCodVei, TamSX3("DA3_COD")[1] ) )
+		cPlaca	:= AllTrim( DA3->DA3_PLACA )
+	EndIf
+
+Return cPlaca
